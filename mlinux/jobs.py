@@ -135,6 +135,14 @@ class JobManager:
         self._tasks[job.id] = asyncio.create_task(self._run_reboot(job, host_ids))
         return job
 
+    def submit_deploy(self, pkg, local_path: str, host_ids: list[int]) -> Job:
+        job = self._new_job(JobKind.deploy,
+                            f"Install uploaded {pkg.filename} on {len(host_ids)} host(s)",
+                            host_ids)
+        self._tasks[job.id] = asyncio.create_task(
+            self._run_deploy(job, pkg, local_path, host_ids))
+        return job
+
     def cancel(self, job_id: str) -> bool:
         task = self._tasks.get(job_id)
         job = self._jobs.get(job_id)
@@ -341,6 +349,55 @@ class JobManager:
                 failed += 0 if r is True else 1
             self._finish(job, JobState.success if not failed else JobState.failed,
                          hosts_ok=ok, hosts_failed=failed)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            self._emit(job, str(exc), stream="stderr")
+            self._finish(job, JobState.failed, error=str(exc))
+
+    async def _run_deploy(self, job: Job, pkg, local_path: str,
+                          host_ids: list[int]) -> None:
+        job.state = JobState.running
+        ok = failed = 0
+        remote = f"/tmp/{pkg.filename}"
+        try:
+            self._emit(job, f"Deploying {pkg.filename} (sha256 {pkg.sha256[:16]}…)",
+                       stream="system")
+            for hid in host_ids:
+                host = db.get_host(hid)
+                scan = db.get_scan(hid)
+                if not host:
+                    continue
+                pm_key = (scan.pkg_manager if scan else None) or host.pkg_manager
+                mgr = packages.get_manager(pm_key or "")
+                if not mgr:
+                    self._emit(job, "unknown package manager — scan the host first",
+                               host=host.name, stream="stderr")
+                    failed += 1
+                    continue
+                conn = None
+                try:
+                    self._emit(job, f"uploading → {remote}", host=host.name, stream="system")
+                    conn = await connect(host)
+                    await conn.put_file(local_path, remote)
+                    cmd = mgr.build_install_local_cmd(remote)
+                    self._emit(job, f"$ {cmd}", host=host.name, stream="system")
+                    ran = True
+                    async for stream, line in conn.stream(cmd, become=True):
+                        self._emit(job, line, host=host.name, stream=stream)
+                    # best-effort cleanup of the uploaded file
+                    await conn.run(f"rm -f {remote}", become=True, timeout=15)
+                    if ran:
+                        ok += 1
+                        await scan_host(host)
+                except Exception as exc:  # noqa: BLE001
+                    self._emit(job, f"ERROR: {exc}", host=host.name, stream="stderr")
+                    failed += 1
+                finally:
+                    if conn is not None:
+                        await conn.close()
+            self._finish(job, JobState.success if not failed else JobState.failed,
+                         installed_ok=ok, failed=failed)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001

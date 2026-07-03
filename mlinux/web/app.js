@@ -51,6 +51,7 @@ function switchView(name) {
   if (name === "plan") updatePlanTarget();
   if (name === "schedules") loadSchedules();
   if (name === "rollback") loadRestorePoints();
+  if (name === "packages") loadPackages();
 }
 
 // --------------------------------------------------------------------------
@@ -573,6 +574,131 @@ async function loadRestorePoints() {
   }));
 }
 $("#btn-refresh-rp").addEventListener("click", loadRestorePoints);
+
+// --------------------------------------------------------------------------
+// Packages (upload → scan → disclaimer → install)
+// --------------------------------------------------------------------------
+const SEV_RANK = { critical: 4, high: 3, medium: 2, low: 1, unknown: 0 };
+function maxSeverity(findings) {
+  return (findings || []).reduce((m, f) => SEV_RANK[f.severity] > SEV_RANK[m] ? f.severity : m, "unknown");
+}
+function isBlocking(pkg) {
+  return (pkg.findings || []).some(f => ["critical", "high", "medium"].includes(f.severity));
+}
+function fmtSize(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1048576).toFixed(1)} MB`;
+}
+
+async function loadPackages() {
+  const data = await api("/api/packages");
+  const tb = $("#pkg-table tbody");
+  tb.innerHTML = "";
+  if (!data.packages.length) {
+    tb.innerHTML = `<tr><td colspan="7" class="muted">No uploaded packages yet.</td></tr>`;
+    return;
+  }
+  for (const p of data.packages) {
+    const blocking = isBlocking(p);
+    const ready = !blocking || p.acknowledged;
+    const sev = maxSeverity(p.findings);
+    const scanCell = p.scan_status === "clean"
+      ? `<span class="sev low">clean</span>`
+      : p.scan_status === "error" ? `<span class="sev high">error</span>`
+      : `<span class="sev ${sev}">${p.findings.length} finding(s)</span>`;
+    const tr = el("tr");
+    tr.innerHTML = `
+      <td><b>${esc(p.filename)}</b><div class="host-sub">${esc(p.sha256.slice(0, 16))}…</div></td>
+      <td>${esc(p.name || "?")} ${p.version ? esc(p.version) : ""}<br><span class="muted">${esc(p.arch || "")}</span></td>
+      <td>${esc(p.pkg_type)}</td>
+      <td>${fmtSize(p.size)}</td>
+      <td>${scanCell}</td>
+      <td>${ready ? '<span class="pill success">ready</span>' : '<span class="pill failed">review</span>'}</td>
+      <td style="white-space:nowrap">
+        <button class="btn small" data-pkg-scan="${p.id}">Details</button>
+        <button class="btn small primary" data-pkg-install="${p.id}">Install</button>
+        <button class="btn ghost small" data-pkg-del="${p.id}">✕</button>
+      </td>`;
+    tb.appendChild(tr);
+  }
+  tb.querySelectorAll("[data-pkg-scan]").forEach(b =>
+    b.addEventListener("click", () => openScanModal(data.packages.find(p => p.id === b.dataset.pkgScan))));
+  tb.querySelectorAll("[data-pkg-install]").forEach(b =>
+    b.addEventListener("click", () => installPackage(data.packages.find(p => p.id === b.dataset.pkgInstall))));
+  tb.querySelectorAll("[data-pkg-del]").forEach(b =>
+    b.addEventListener("click", async () => {
+      if (!confirm("Delete this uploaded package?")) return;
+      await api(`/api/packages/${b.dataset.pkgDel}`, { method: "DELETE" });
+      loadPackages();
+    }));
+}
+
+$("#pkg-upload").addEventListener("click", async () => {
+  const input = $("#pkg-file");
+  const file = input.files[0];
+  const status = $("#pkg-upload-status");
+  if (!file) { status.textContent = "Choose a file first."; return; }
+  status.textContent = `Uploading & scanning ${file.name}…`;
+  try {
+    const res = await fetch(`/api/packages?filename=${encodeURIComponent(file.name)}`, {
+      method: "POST", body: file,
+    });
+    if (!res.ok) throw new Error((await res.json()).detail || res.statusText);
+    const pkg = await res.json();
+    status.textContent = "";
+    input.value = "";
+    await loadPackages();
+    openScanModal(pkg);                 // show scan results + disclaimer immediately
+  } catch (e) { status.textContent = "Error: " + e.message; }
+});
+
+let scanPkg = null;
+function openScanModal(pkg) {
+  scanPkg = pkg;
+  const blocking = isBlocking(pkg);
+  $("#ps-name").textContent = pkg.filename;
+  $("#ps-meta").innerHTML = `${esc(pkg.name || "")} ${esc(pkg.version || "")} · ${esc(pkg.pkg_type)} · ${fmtSize(pkg.size)}<br>SHA-256: <code>${esc(pkg.sha256)}</code>`;
+  const fdiv = $("#ps-findings");
+  if (!pkg.findings.length) {
+    fdiv.innerHTML = `<div class="note" style="border-color:var(--green)">No issues found by structural checks.</div>`;
+  } else {
+    fdiv.innerHTML = pkg.findings.map(f =>
+      `<div class="finding"><span class="sev ${f.severity}">${f.severity}</span> <b>${esc(f.title)}</b>${f.detail ? `<div class="muted">${esc(f.detail)}</div>` : ""}</div>`).join("");
+  }
+  const needsDisclaimer = blocking && !pkg.acknowledged;
+  $("#ps-disclaimer").classList.toggle("hidden", !needsDisclaimer);
+  $("#ps-exit").classList.toggle("hidden", !needsDisclaimer);
+  $("#ps-continue").classList.toggle("hidden", !needsDisclaimer);
+  $("#ps-done").classList.toggle("hidden", needsDisclaimer);
+  $("#modal-pkgscan").classList.remove("hidden");
+}
+$("#ps-done").addEventListener("click", () => $("#modal-pkgscan").classList.add("hidden"));
+$("#ps-exit").addEventListener("click", async () => {
+  await api(`/api/packages/${scanPkg.id}/acknowledge`, { method: "POST", body: JSON.stringify({ proceed: false }) });
+  $("#modal-pkgscan").classList.add("hidden");
+  loadPackages();
+});
+$("#ps-continue").addEventListener("click", async () => {
+  await api(`/api/packages/${scanPkg.id}/acknowledge`, { method: "POST", body: JSON.stringify({ proceed: true }) });
+  $("#modal-pkgscan").classList.add("hidden");
+  loadPackages();
+});
+
+async function installPackage(pkg) {
+  if (isBlocking(pkg) && !pkg.acknowledged) { openScanModal(pkg); return; }
+  if (state.selected.size === 0) {
+    return alert("Select target hosts in the Fleet tab first (checkboxes).");
+  }
+  const names = state.hosts.filter(h => state.selected.has(h.id)).map(h => h.name);
+  if (!confirm(`Install ${pkg.filename} on ${names.length} host(s)?\n\n${names.join(", ")}`)) return;
+  try {
+    const { job_id } = await api(`/api/packages/${pkg.id}/install`, {
+      method: "POST", body: JSON.stringify({ host_ids: [...state.selected] }),
+    });
+    openDrawer(job_id, `Install ${pkg.filename}`, () => loadHosts());
+  } catch (e) { alert(e.message); }
+}
 
 // --------------------------------------------------------------------------
 // Jobs

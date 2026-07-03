@@ -195,6 +195,7 @@ class JobKind(str, Enum):
     rollback = "rollback"
     command = "command"
     reboot = "reboot"
+    deploy = "deploy"
 
 
 class JobState(str, Enum):
@@ -273,6 +274,44 @@ class RestorePoint(BaseModel):
     pkg_manager: str
     packages: dict[str, str] = Field(default_factory=dict)   # name -> pre-upgrade version
     note: Optional[str] = None
+
+
+# --------------------------------------------------------------------------- #
+# Uploaded packages (bring-your-own package install)
+# --------------------------------------------------------------------------- #
+class ScanFinding(BaseModel):
+    severity: Severity = "unknown"
+    title: str
+    detail: Optional[str] = None
+
+
+class UploadedPackage(BaseModel):
+    id: str
+    filename: str
+    name: Optional[str] = None
+    version: Optional[str] = None
+    arch: Optional[str] = None
+    pkg_type: str = "unknown"          # deb|rpm|apk|pacman|unknown
+    size: int = 0
+    sha256: str = ""
+    uploaded_at: str = ""
+    scan_status: str = "pending"        # pending|clean|issues|error
+    findings: list[ScanFinding] = Field(default_factory=list)
+    acknowledged: bool = False          # user chose to proceed despite findings
+
+    @property
+    def max_severity(self) -> Severity:
+        rank = {"critical": 4, "high": 3, "medium": 2, "low": 1, "unknown": 0}
+        best: Severity = "unknown"
+        for f in self.findings:
+            if rank[f.severity] > rank[best]:
+                best = f.severity
+        return best
+
+    @property
+    def blocking(self) -> bool:
+        """True when findings warrant a disclaimer before install."""
+        return any(f.severity in ("critical", "high", "medium") for f in self.findings)
 
 
 # --------------------------------------------------------------------------- #

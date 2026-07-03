@@ -11,7 +11,8 @@ import threading
 from typing import Any, Optional
 
 from . import config
-from .models import Host, HostIn, RestorePoint, Schedule, ScheduleIn, ScanResult
+from .models import (Host, HostIn, RestorePoint, Schedule, ScheduleIn, ScanResult,
+                     UploadedPackage)
 
 _LOCK = threading.Lock()
 
@@ -34,6 +35,11 @@ CREATE TABLE IF NOT EXISTS restore_points (
     host_id INTEGER NOT NULL,
     created_at TEXT NOT NULL,
     data TEXT NOT NULL           -- JSON of the RestorePoint
+);
+CREATE TABLE IF NOT EXISTS packages (
+    id TEXT PRIMARY KEY,
+    uploaded_at TEXT NOT NULL,
+    data TEXT NOT NULL           -- JSON of the UploadedPackage
 );
 """
 
@@ -223,3 +229,30 @@ def get_restore_point(rp_id: str) -> Optional[RestorePoint]:
 def delete_restore_point(rp_id: str) -> None:
     with _LOCK, _conn() as c:
         c.execute("DELETE FROM restore_points WHERE id=?", (rp_id,))
+
+
+# --------------------------------------------------------------------------- #
+# Uploaded packages
+# --------------------------------------------------------------------------- #
+def save_package(pkg: UploadedPackage) -> None:
+    with _LOCK, _conn() as c:
+        c.execute(
+            "INSERT OR REPLACE INTO packages (id, uploaded_at, data) VALUES (?, ?, ?)",
+            (pkg.id, pkg.uploaded_at, pkg.model_dump_json()))
+
+
+def list_packages() -> list[UploadedPackage]:
+    with _LOCK, _conn() as c:
+        rows = c.execute("SELECT data FROM packages ORDER BY uploaded_at DESC").fetchall()
+    return [UploadedPackage(**json.loads(r["data"])) for r in rows]
+
+
+def get_package(pkg_id: str) -> Optional[UploadedPackage]:
+    with _LOCK, _conn() as c:
+        row = c.execute("SELECT data FROM packages WHERE id=?", (pkg_id,)).fetchone()
+    return UploadedPackage(**json.loads(row["data"])) if row else None
+
+
+def delete_package(pkg_id: str) -> None:
+    with _LOCK, _conn() as c:
+        c.execute("DELETE FROM packages WHERE id=?", (pkg_id,))

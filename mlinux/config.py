@@ -10,6 +10,13 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 DB_PATH = DATA_DIR / "mlinux.db"
 
+# Uploaded package files live here (one subdir per upload id).
+UPLOAD_DIR = DATA_DIR / "uploads"
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+# Reject uploads larger than this (bytes). Default 512 MiB.
+MAX_UPLOAD_BYTES = int(os.environ.get("MLINUX_MAX_UPLOAD", str(512 * 1024 * 1024)))
+
 # Web server bind settings.
 HOST = os.environ.get("MLINUX_HOST", "127.0.0.1")
 PORT = int(os.environ.get("MLINUX_PORT", "8760"))

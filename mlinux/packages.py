@@ -66,6 +66,21 @@ class PackageManager:
         """Downgrade *packages* (name -> previous version) to roll back an upgrade."""
         raise NotImplementedError
 
+    # Install a package file that has already been copied onto the host.
+    _LOCAL_INSTALL = {
+        "apt": "apt-get install -y {p}",
+        "dnf": "dnf install -y {p}",
+        "zypper": "zypper -n install --allow-unsigned-rpm {p}",
+        "pacman": "pacman -U --noconfirm {p}",
+        "apk": "apk add --allow-untrusted {p}",
+    }
+
+    def build_install_local_cmd(self, path: str) -> str:
+        tmpl = self._LOCAL_INSTALL.get(self.key)
+        if not tmpl:
+            raise NotImplementedError(f"local install unsupported for {self.key}")
+        return tmpl.format(p=shlex.quote(path))
+
 
 def _installed_matcher(names_output: str) -> set[str]:
     return {ln.strip() for ln in names_output.splitlines() if ln.strip()}

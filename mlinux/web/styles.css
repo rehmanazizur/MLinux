@@ -183,6 +183,12 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 details { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
 summary { cursor: pointer; font-weight: 600; }
 .error { color: var(--red); font-size: 12px; min-height: 16px; }
+.finding { padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px;
+  margin: 6px 0; background: var(--panel2); }
+.finding .sev { margin-right: 6px; }
+input[type=file] { padding: 6px; }
+input[type=file]::file-selector-button { background: var(--panel2); color: var(--text);
+  border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; margin-right: 8px; cursor: pointer; }
 
 /* Connectivity test result */
 .test-result { margin-top: 12px; padding: 10px 12px; border-radius: 8px;

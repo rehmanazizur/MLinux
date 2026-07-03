@@ -1,22 +1,26 @@
 """FastAPI application: REST endpoints + WebSocket job streaming + static UI."""
 from __future__ import annotations
 
+import asyncio
+import os
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import (FastAPI, HTTPException, Request, WebSocket,
+                     WebSocketDisconnect)
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-import asyncio
-
-from . import config, db, packages, planner, scanner, apps, ssh_client
+from . import config, db, packages, planner, scanner, apps, ssh_client, pkgscan
 from .jobs import manager
 from .models import (Host, HostIn, InstallOptions, PlanRequest, ScanResult,
-                     Schedule, ScheduleIn, TestResult)
+                     Schedule, ScheduleIn, TestResult, UploadedPackage)
 from .scheduler import Scheduler, next_run
 
-app = FastAPI(title="MLinux", version="1.1.0")
+app = FastAPI(title="MLinux", version="1.2.0")
 scheduler = Scheduler(manager)
 
 
@@ -266,6 +270,113 @@ async def rollback(req: RollbackRequest):
     if not job:
         raise HTTPException(404, "restore point not found")
     return {"job_id": job.id}
+
+
+# --------------------------------------------------------------------------- #
+# Uploaded packages (upload → security scan → acknowledge → install)
+# --------------------------------------------------------------------------- #
+def _pkg_path(pkg: UploadedPackage) -> Path:
+    return config.UPLOAD_DIR / pkg.id / pkg.filename
+
+
+@app.post("/api/packages", response_model=UploadedPackage)
+async def upload_package(request: Request, filename: str):
+    safe = os.path.basename(filename).strip()
+    if not safe:
+        raise HTTPException(400, "missing filename")
+    body = await request.body()
+    if not body:
+        raise HTTPException(400, "empty upload")
+    if len(body) > config.MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "file too large")
+
+    pkg_id = uuid.uuid4().hex[:12]
+    dest_dir = config.UPLOAD_DIR / pkg_id
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / safe
+    dest.write_bytes(body)
+
+    pkg_type = pkgscan.detect_type(safe)
+    sha256, size = pkgscan.sha256_of(dest)
+    name, version, arch = pkgscan.parse_nva(safe, pkg_type)
+    pkg = UploadedPackage(
+        id=pkg_id, filename=safe, name=name, version=version, arch=arch,
+        pkg_type=pkg_type, size=size, sha256=sha256,
+        uploaded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+
+    # Security scan (offline, structural + heuristic + optional clamav).
+    status, findings = await asyncio.to_thread(pkgscan.scan, dest, safe, pkg_type)
+    pkg.scan_status = status
+    pkg.findings = findings
+    db.save_package(pkg)
+    return pkg
+
+
+@app.get("/api/packages")
+async def list_packages():
+    return {"packages": [p.model_dump() for p in db.list_packages()]}
+
+
+@app.get("/api/packages/{pkg_id}", response_model=UploadedPackage)
+async def get_package(pkg_id: str):
+    pkg = db.get_package(pkg_id)
+    if not pkg:
+        raise HTTPException(404, "package not found")
+    return pkg
+
+
+class AcknowledgeRequest(BaseModel):
+    proceed: bool
+
+
+@app.post("/api/packages/{pkg_id}/acknowledge")
+async def acknowledge_package(pkg_id: str, req: AcknowledgeRequest):
+    """Continue-or-exit after reviewing the security findings/disclaimer."""
+    pkg = db.get_package(pkg_id)
+    if not pkg:
+        raise HTTPException(404, "package not found")
+    if not req.proceed:
+        _delete_pkg(pkg)
+        return {"deleted": True}
+    pkg.acknowledged = True
+    db.save_package(pkg)
+    return {"acknowledged": True}
+
+
+class DeployRequest(BaseModel):
+    host_ids: list[int]
+
+
+@app.post("/api/packages/{pkg_id}/install")
+async def install_package(pkg_id: str, req: DeployRequest):
+    pkg = db.get_package(pkg_id)
+    if not pkg:
+        raise HTTPException(404, "package not found")
+    if not req.host_ids:
+        raise HTTPException(400, "no hosts selected")
+    if pkg.blocking and not pkg.acknowledged:
+        raise HTTPException(
+            409, "package has unacknowledged security findings; acknowledge the "
+                 "disclaimer to proceed")
+    path = _pkg_path(pkg)
+    if not path.exists():
+        raise HTTPException(410, "package file is missing")
+    job = manager.submit_deploy(pkg, str(path), req.host_ids)
+    return {"job_id": job.id}
+
+
+@app.delete("/api/packages/{pkg_id}")
+async def delete_package(pkg_id: str):
+    pkg = db.get_package(pkg_id)
+    if pkg:
+        _delete_pkg(pkg)
+    return {"ok": True}
+
+
+def _delete_pkg(pkg: UploadedPackage) -> None:
+    import shutil
+    db.delete_package(pkg.id)
+    shutil.rmtree(config.UPLOAD_DIR / pkg.id, ignore_errors=True)
 
 
 # --------------------------------------------------------------------------- #

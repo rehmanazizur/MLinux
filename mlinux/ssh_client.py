@@ -64,6 +64,10 @@ class Connection:
         """Start an interactive PTY shell session."""
         raise NotImplementedError
 
+    async def put_file(self, local_path: str, remote_path: str) -> None:
+        """Copy a local file to *remote_path* on the host (SFTP)."""
+        raise NotImplementedError
+
     async def close(self) -> None:
         raise NotImplementedError
 
@@ -123,6 +127,10 @@ class RealConnection(Connection):
             term_type="xterm-256color", term_size=(cols, rows),
             encoding="utf-8", errors="replace")
         return RealShell(self, proc)
+
+    async def put_file(self, local_path: str, remote_path: str) -> None:
+        async with self._conn.start_sftp_client() as sftp:
+            await sftp.put(local_path, remote_path)
 
     async def close(self) -> None:
         self._conn.close()

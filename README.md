@@ -25,7 +25,8 @@ install applications with default or advanced options.
 | **Vulnerabilities** | Correlates CVEs / security advisories from the distro's own security metadata (dnf `updateinfo`, apt security origin, zypper patches, `arch-audit`). |
 | **Minimal-downtime planning** | Orders hosts into phases: canaries first, rolling batches that never take a whole replica *group* down at once, or security-first / all-at-once. Estimates per-phase downtime and total wallclock. |
 | **Execution** | Runs updates/upgrades as background jobs with **live output streaming** over WebSocket, optional reboot handling, and automatic re-scan afterwards. |
-| **App search & install** | Search a host's repositories; install with a **default** one-click path or **advanced** options (pin version, enable repo, skip recommends, reinstall, allow downgrade, dry-run, extra flags). |
+| **App search & install** | Search a host's repositories (names **and** descriptions); install with a **default** one-click path or **advanced** options (pin version, enable repo, skip recommends, reinstall, allow downgrade, dry-run, extra flags). |
+| **Upload & install your own packages** | Upload a `.deb`/`.rpm`/`.apk`/`.pkg.tar.*`; MLinux **security-scans** it (format validation, `.deb` maintainer-script heuristics, ClamAV if present), shows findings, and requires a **disclaimer acknowledgement** before install. Accepted packages are copied over SFTP and installed on the selected hosts. |
 | **Scheduled maintenance windows** | Cron-based **auto-upgrades** (UTC) targeting all hosts / a group / a selection, with the same strategy + reboot controls. A background scheduler fires jobs when due; "Run now" for on-demand. |
 | **Rollback** | A **restore point** (pre-upgrade package versions) is captured automatically before every real upgrade; one click downgrades those packages back (`apt --allow-downgrades`, `dnf downgrade`, `zypper --oldpackage`, `pacman -U` from cache, `apk` pin). |
 | **SSH self-test** | One-click connectivity check per host (and on the add-host form before saving): latency, distro facts, and whether `sudo` works. |
@@ -134,6 +135,7 @@ mlinux/
   planner.py     Minimal-downtime phase planner
   scheduler.py   Cron matcher + maintenance-window auto-upgrade loop
   packages.py    Package-manager adapters (apt/dnf/zypper/pacman/apk)
+  pkgscan.py     Offline security scanner for uploaded package files
   distro.py      /etc/os-release detection → package manager
   ssh_client.py  asyncssh transport + interactive PTY shell
   apps.py        Live application search

@@ -27,6 +27,7 @@
     <button class="tab" data-view="vulns">Vulnerabilities <span id="vuln-badge" class="pill hidden">0</span></button>
     <button class="tab" data-view="plan">Plan &amp; Upgrade</button>
     <button class="tab" data-view="apps">Apps</button>
+    <button class="tab" data-view="packages">Packages</button>
     <button class="tab" data-view="schedules">Schedules</button>
     <button class="tab" data-view="rollback">Rollback</button>
     <button class="tab" data-view="jobs">Jobs</button>
@@ -112,6 +113,25 @@
       </div>
       <table class="data" id="apps-table">
         <thead><tr><th>Package</th><th>Version</th><th>Summary</th><th>Status</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <!-- Packages (upload your own) -->
+    <section id="view-packages" class="view">
+      <div class="panel">
+        <h2>Upload an app package</h2>
+        <p class="muted">Upload a <code>.deb</code>, <code>.rpm</code>, <code>.apk</code> or <code>.pkg.tar.*</code> file. It is
+          <b>security-scanned</b> (format, maintainer-script heuristics, malware scan if ClamAV is present) before you install it.
+          Installs target the hosts you selected in the <b>Fleet</b> tab.</p>
+        <div class="form-row">
+          <input type="file" id="pkg-file" accept=".deb,.rpm,.apk,.pkg.tar.zst,.pkg.tar.xz,.pkg.tar.gz" />
+          <button id="pkg-upload" class="btn primary">Upload &amp; scan</button>
+          <span id="pkg-upload-status" class="muted"></span>
+        </div>
+      </div>
+      <table class="data" id="pkg-table">
+        <thead><tr><th>File</th><th>Package</th><th>Type</th><th>Size</th><th>Scan</th><th>Ready</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
     </section>
@@ -241,6 +261,25 @@
         <button id="sched-save" class="btn primary">Save schedule</button>
       </div>
       <p id="sched-error" class="error"></p>
+    </div>
+  </div>
+
+  <!-- Package security scan / disclaimer modal -->
+  <div id="modal-pkgscan" class="modal hidden">
+    <div class="modal-box">
+      <h2>Security scan — <span id="ps-name"></span></h2>
+      <p class="muted" id="ps-meta"></p>
+      <div id="ps-findings"></div>
+      <div id="ps-disclaimer" class="note hidden">
+        <b>⚠ Disclaimer:</b> this package has security findings above. Installing it runs its
+        code on the selected machines as root. Only continue if you trust the source and have
+        reviewed the findings. You proceed at your own risk.
+      </div>
+      <div class="modal-actions">
+        <button id="ps-exit" class="btn ghost">Exit &amp; delete</button>
+        <button id="ps-continue" class="btn danger">Continue anyway</button>
+        <button id="ps-done" class="btn primary hidden">Done — package is ready</button>
+      </div>
     </div>
   </div>
 
