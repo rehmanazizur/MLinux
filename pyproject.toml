@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mlinux"
+version = "1.1.0"
+description = "Multi-distro Linux fleet update, upgrade, vulnerability and app manager with a web dashboard."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "MLinux" }]
+keywords = ["linux", "fleet", "patch-management", "ssh", "vulnerabilities", "updates"]
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.27",
+    "asyncssh>=2.14",
+    "pyyaml>=6.0",
+    "pydantic>=2.6",
+]
+
+[project.urls]
+Homepage = "https://example.com/mlinux"
+
+[project.scripts]
+mlinux = "mlinux.__main__:main"
+
+[tool.setuptools]
+# Ship the SPA (mlinux/web/*) alongside the Python package.
+packages = ["mlinux"]
+
+[tool.setuptools.package-data]
+mlinux = ["web/*"]

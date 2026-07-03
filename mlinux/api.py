@@ -1,0 +1,329 @@
+"""FastAPI application: REST endpoints + WebSocket job streaming + static UI."""
+from __future__ import annotations
+
+from typing import Optional
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import config, db, packages, planner, scanner, apps
+from .jobs import manager
+from .models import (Host, HostIn, InstallOptions, PlanRequest, ScanResult,
+                     Schedule, ScheduleIn, TestResult)
+from .scheduler import Scheduler, next_run
+
+app = FastAPI(title="MLinux", version="1.1.0")
+scheduler = Scheduler(manager)
+
+
+@app.on_event("startup")
+async def _startup() -> None:
+    db.init()
+    scheduler.start()
+
+
+# --------------------------------------------------------------------------- #
+# Hosts
+# --------------------------------------------------------------------------- #
+@app.get("/api/hosts", response_model=list[Host])
+async def get_hosts() -> list[Host]:
+    return db.list_hosts()
+
+
+@app.post("/api/hosts", response_model=Host)
+async def create_host(host: HostIn) -> Host:
+    if db.get_host_by_name(host.name):
+        raise HTTPException(409, f"host '{host.name}' already exists")
+    return db.add_host(host)
+
+
+@app.put("/api/hosts/{host_id}", response_model=Host)
+async def update_host(host_id: int, host: HostIn) -> Host:
+    existing = db.get_host(host_id)
+    if not existing:
+        raise HTTPException(404, "host not found")
+    merged = existing.model_dump()
+    merged.update(host.model_dump())
+    db.save_host(Host(**merged))
+    return db.get_host(host_id)
+
+
+@app.delete("/api/hosts/{host_id}")
+async def remove_host(host_id: int) -> dict:
+    db.delete_host(host_id)
+    return {"ok": True}
+
+
+@app.post("/api/hosts/{host_id}/test", response_model=TestResult)
+async def test_host(host_id: int) -> TestResult:
+    host = db.get_host(host_id)
+    if not host:
+        raise HTTPException(404, "host not found")
+    return await scanner.test_connection(host)
+
+
+class TestHostDraft(HostIn):
+    pass
+
+
+@app.post("/api/hosts/test", response_model=TestResult)
+async def test_host_draft(draft: TestHostDraft) -> TestResult:
+    """Test a host's connection settings before saving it."""
+    host = Host(id=0, **draft.model_dump())
+    return await scanner.test_connection(host)
+
+
+class SeedRequest(BaseModel):
+    reset: bool = False
+
+
+@app.post("/api/hosts/seed")
+async def seed_demo(req: SeedRequest) -> dict:
+    """Populate a simulated demo fleet so the UI is explorable immediately."""
+    demo = [
+        ("web-01", "ubuntu", "web", "web-cluster", True),
+        ("web-02", "ubuntu", "web", "web-cluster", False),
+        ("db-01", "rocky", "db", "db-cluster", False),
+        ("db-02", "rocky", "db", "db-cluster", False),
+        ("cache-01", "opensuse", "cache", None, False),
+        ("build-01", "arch", "ci", None, False),
+        ("edge-01", "alpine", "edge", None, False),
+    ]
+    created = 0
+    for name, distro, role, group, canary in demo:
+        if db.get_host_by_name(name):
+            continue
+        db.add_host(HostIn(name=name, address=f"10.0.0.{created + 10}",
+                           username="root", simulated=True, sim_distro=distro,
+                           role=role, group=group, canary=canary, become=False))
+        created += 1
+    return {"created": created, "total": len(db.list_hosts())}
+
+
+# --------------------------------------------------------------------------- #
+# Scanning
+# --------------------------------------------------------------------------- #
+@app.get("/api/scans/{host_id}", response_model=Optional[ScanResult])
+async def get_scan(host_id: int):
+    return db.get_scan(host_id)
+
+
+class ScanRequest(BaseModel):
+    host_ids: Optional[list[int]] = None
+    background: bool = True
+
+
+@app.post("/api/scan")
+async def start_scan(req: ScanRequest):
+    ids = req.host_ids or [h.id for h in db.list_hosts()]
+    if not ids:
+        raise HTTPException(400, "no hosts to scan")
+    if req.background:
+        job = manager.submit_scan(ids)
+        return {"job_id": job.id}
+    hosts = [db.get_host(i) for i in ids]
+    results = await scanner.scan_hosts([h for h in hosts if h])
+    return {"results": [r.model_dump() for r in results]}
+
+
+# --------------------------------------------------------------------------- #
+# Vulnerabilities (aggregated view)
+# --------------------------------------------------------------------------- #
+@app.get("/api/vulnerabilities")
+async def vulnerabilities() -> dict:
+    out = []
+    for hid, scan in db.all_scans().items():
+        for v in scan.vulnerabilities:
+            out.append({**v.model_dump(), "host_id": hid,
+                        "host_name": scan.host_name})
+    order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "unknown": 4}
+    out.sort(key=lambda v: order.get(v["severity"], 5))
+    return {"vulnerabilities": out, "count": len(out)}
+
+
+# --------------------------------------------------------------------------- #
+# Planning
+# --------------------------------------------------------------------------- #
+@app.post("/api/plan")
+async def make_plan(req: PlanRequest):
+    return planner.build_plan(req).model_dump()
+
+
+# --------------------------------------------------------------------------- #
+# Upgrades / installs (jobs)
+# --------------------------------------------------------------------------- #
+class UpgradeRequest(BaseModel):
+    plan: PlanRequest
+    dry_run: bool = False
+
+
+@app.post("/api/upgrade")
+async def start_upgrade(req: UpgradeRequest):
+    job = manager.submit_upgrade(req.plan, dry_run=req.dry_run)
+    return {"job_id": job.id}
+
+
+class InstallRequest(BaseModel):
+    host_ids: list[int]
+    options: InstallOptions
+
+
+@app.post("/api/install")
+async def start_install(req: InstallRequest):
+    if not req.host_ids:
+        raise HTTPException(400, "no hosts selected")
+    job = manager.submit_install(req.host_ids, req.options)
+    return {"job_id": job.id}
+
+
+# --------------------------------------------------------------------------- #
+# App search
+# --------------------------------------------------------------------------- #
+@app.get("/api/search")
+async def search(host_id: int, q: str):
+    if not q.strip():
+        raise HTTPException(400, "empty query")
+    try:
+        results = await apps.search_host(host_id, q)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return {"results": [r.model_dump() for r in results]}
+
+
+# --------------------------------------------------------------------------- #
+# Schedules (maintenance-window auto-upgrades)
+# --------------------------------------------------------------------------- #
+def _with_next_run(sched: Schedule) -> Schedule:
+    sched.next_run = next_run(sched.cron) if sched.enabled else None
+    return sched
+
+
+@app.get("/api/schedules")
+async def list_schedules():
+    return {"schedules": [_with_next_run(s).model_dump() for s in db.list_schedules()]}
+
+
+@app.post("/api/schedules", response_model=Schedule)
+async def create_schedule(sched: ScheduleIn) -> Schedule:
+    return _with_next_run(db.add_schedule(sched))
+
+
+@app.put("/api/schedules/{sched_id}", response_model=Schedule)
+async def update_schedule(sched_id: int, sched: ScheduleIn) -> Schedule:
+    existing = db.get_schedule(sched_id)
+    if not existing:
+        raise HTTPException(404, "schedule not found")
+    merged = existing.model_dump()
+    merged.update(sched.model_dump())
+    db.save_schedule(Schedule(**merged))
+    return _with_next_run(db.get_schedule(sched_id))
+
+
+@app.delete("/api/schedules/{sched_id}")
+async def remove_schedule(sched_id: int) -> dict:
+    db.delete_schedule(sched_id)
+    return {"ok": True}
+
+
+@app.post("/api/schedules/{sched_id}/run")
+async def run_schedule_now(sched_id: int):
+    from datetime import datetime, timezone
+    sched = db.get_schedule(sched_id)
+    if not sched:
+        raise HTTPException(404, "schedule not found")
+    now = datetime.now(timezone.utc)
+    job_id = scheduler.fire(sched, now, now.strftime("%Y-%m-%dT%H:%M"))
+    return {"job_id": job_id}
+
+
+# --------------------------------------------------------------------------- #
+# Restore points / rollback
+# --------------------------------------------------------------------------- #
+@app.get("/api/restore-points")
+async def list_restore_points(host_id: Optional[int] = None):
+    return {"restore_points": [rp.model_dump()
+                               for rp in db.list_restore_points(host_id)]}
+
+
+@app.delete("/api/restore-points/{rp_id}")
+async def delete_restore_point(rp_id: str) -> dict:
+    db.delete_restore_point(rp_id)
+    return {"ok": True}
+
+
+class RollbackRequest(BaseModel):
+    restore_point_id: str
+
+
+@app.post("/api/rollback")
+async def rollback(req: RollbackRequest):
+    job = manager.submit_rollback(req.restore_point_id)
+    if not job:
+        raise HTTPException(404, "restore point not found")
+    return {"job_id": job.id}
+
+
+# --------------------------------------------------------------------------- #
+# Jobs
+# --------------------------------------------------------------------------- #
+@app.get("/api/jobs")
+async def list_jobs():
+    return {"jobs": [j.model_dump(exclude={"lines"}) for j in manager.list_jobs()]}
+
+
+@app.get("/api/jobs/{job_id}")
+async def get_job(job_id: str):
+    job = manager.get(job_id)
+    if not job:
+        raise HTTPException(404, "job not found")
+    return job.model_dump()
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+async def cancel_job(job_id: str):
+    return {"cancelled": manager.cancel(job_id)}
+
+
+@app.websocket("/ws/jobs/{job_id}")
+async def job_stream(ws: WebSocket, job_id: str):
+    await ws.accept()
+    if not manager.get(job_id):
+        await ws.send_json({"type": "error", "text": "unknown job"})
+        await ws.close()
+        return
+    try:
+        async for line in manager.subscribe(job_id):
+            await ws.send_json({"type": "line", **line.model_dump()})
+        job = manager.get(job_id)
+        await ws.send_json({"type": "done",
+                            "state": job.state.value if job else "unknown",
+                            "summary": job.exit_summary if job else {}})
+    except WebSocketDisconnect:
+        pass
+    finally:
+        try:
+            await ws.close()
+        except Exception:
+            pass
+
+
+# --------------------------------------------------------------------------- #
+# Meta + static frontend
+# --------------------------------------------------------------------------- #
+@app.get("/api/meta")
+async def meta():
+    return {"version": app.version, "package_managers": packages.supported()}
+
+
+if config.WEB_DIR.exists():
+    @app.get("/")
+    async def index():
+        return FileResponse(config.WEB_DIR / "index.html")
+
+    app.mount("/static", StaticFiles(directory=config.WEB_DIR), name="static")
+else:  # pragma: no cover
+    @app.get("/")
+    async def index_missing():
+        return JSONResponse({"error": "web assets not found"}, status_code=500)

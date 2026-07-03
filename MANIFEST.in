@@ -1,0 +1,3 @@
+recursive-include mlinux/web *
+include README.md
+include inventory.example.yaml

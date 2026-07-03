@@ -1,0 +1,43 @@
+# MLinux inventory — import with:  python -m mlinux --import inventory.example.yaml
+#
+# `defaults` are merged into every host; per-host keys override them.
+defaults:
+  username: root
+  become: true          # use sudo for privileged operations
+  auth_method: key
+  key_path: ~/.ssh/id_ed25519
+
+hosts:
+  # ---- Real hosts (key auth) ----------------------------------------------
+  - name: web-01
+    address: 10.0.10.11
+    role: web
+    group: web-cluster      # rolling upgrades keep the cluster available
+    canary: true            # patch this one first and validate
+
+  - name: web-02
+    address: 10.0.10.12
+    role: web
+    group: web-cluster
+
+  # ---- Real host (password auth) ------------------------------------------
+  - name: db-01
+    address: 10.0.20.21
+    role: db
+    group: db-cluster
+    auth_method: password
+    password: "change-me"
+    become_password: "change-me"     # sudo password (omit if NOPASSWD)
+
+  # ---- Simulated hosts (no infrastructure needed; great for a demo) --------
+  - name: sim-rocky
+    address: 10.0.0.31
+    simulated: true
+    sim_distro: rocky
+    become: false
+
+  - name: sim-arch
+    address: 10.0.0.32
+    simulated: true
+    sim_distro: arch
+    become: false

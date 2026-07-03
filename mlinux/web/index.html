@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MLinux — Fleet Update &amp; Vulnerability Manager</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">◆</span>
+      <div>
+        <h1>MLinux</h1>
+        <small>Multi-distro fleet updates, vulnerabilities &amp; app management</small>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button id="btn-seed" class="btn ghost" title="Create a simulated demo fleet">Seed demo fleet</button>
+      <button id="btn-scan-all" class="btn primary">Scan all</button>
+      <button id="btn-add-host" class="btn">+ Add host</button>
+      <span id="meta" class="meta"></span>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-view="fleet">Fleet</button>
+    <button class="tab" data-view="vulns">Vulnerabilities <span id="vuln-badge" class="pill hidden">0</span></button>
+    <button class="tab" data-view="plan">Plan &amp; Upgrade</button>
+    <button class="tab" data-view="apps">Apps</button>
+    <button class="tab" data-view="schedules">Schedules</button>
+    <button class="tab" data-view="rollback">Rollback</button>
+    <button class="tab" data-view="jobs">Jobs</button>
+  </nav>
+
+  <main id="app">
+    <!-- Fleet -->
+    <section id="view-fleet" class="view active">
+      <div class="toolbar">
+        <label class="check"><input type="checkbox" id="select-all" /> Select all</label>
+        <span id="selection-info" class="muted">0 selected</span>
+        <div class="spacer"></div>
+        <button id="btn-scan-selected" class="btn">Scan selected</button>
+      </div>
+      <div id="fleet-grid" class="grid"></div>
+      <div id="fleet-empty" class="empty hidden">
+        <p>No hosts yet.</p>
+        <p class="muted">Click <b>Seed demo fleet</b> to explore with simulated machines, or <b>+ Add host</b> to connect a real one.</p>
+      </div>
+    </section>
+
+    <!-- Vulnerabilities -->
+    <section id="view-vulns" class="view">
+      <div class="toolbar"><h2>Known vulnerabilities across the fleet</h2>
+        <div class="spacer"></div>
+        <button id="btn-refresh-vulns" class="btn ghost">Refresh</button>
+      </div>
+      <table class="data" id="vuln-table">
+        <thead><tr><th>Severity</th><th>CVE / Advisory</th><th>Package</th><th>Fixed in</th><th>Host</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <!-- Plan -->
+    <section id="view-plan" class="view">
+      <div class="panel">
+        <h2>Plan an upgrade with minimal downtime</h2>
+        <div class="form-row">
+          <label>Strategy
+            <select id="plan-strategy">
+              <option value="rolling">Rolling (preserve availability)</option>
+              <option value="security_first">Security first</option>
+              <option value="all_at_once">All at once (fastest)</option>
+            </select>
+          </label>
+          <label>Max hosts per group in parallel
+            <input type="number" id="plan-parallel" value="1" min="1" max="20" />
+          </label>
+          <label>Reboot
+            <select id="plan-reboot">
+              <option value="if_required">If required</option>
+              <option value="never">Never</option>
+              <option value="always">Always</option>
+            </select>
+          </label>
+          <label class="check inline"><input type="checkbox" id="plan-security-only" /> Security updates only</label>
+        </div>
+        <p class="muted" id="plan-target-info">Plan covers all scanned hosts (select hosts in Fleet to narrow).</p>
+        <div class="btn-group">
+          <button id="btn-build-plan" class="btn primary">Build plan</button>
+          <button id="btn-dry-run" class="btn">Dry run</button>
+          <button id="btn-execute" class="btn danger" disabled>Execute upgrade</button>
+        </div>
+      </div>
+      <div id="plan-output"></div>
+    </section>
+
+    <!-- Apps -->
+    <section id="view-apps" class="view">
+      <div class="panel">
+        <h2>Search &amp; install applications</h2>
+        <div class="form-row">
+          <label>Host
+            <select id="apps-host"></select>
+          </label>
+          <label class="grow">Search
+            <input type="text" id="apps-query" placeholder="e.g. nginx, postgresql, redis" />
+          </label>
+          <button id="btn-search" class="btn primary">Search</button>
+        </div>
+      </div>
+      <table class="data" id="apps-table">
+        <thead><tr><th>Package</th><th>Version</th><th>Summary</th><th>Status</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <!-- Schedules -->
+    <section id="view-schedules" class="view">
+      <div class="toolbar"><h2>Maintenance-window auto-upgrades</h2>
+        <div class="spacer"></div>
+        <button id="btn-add-schedule" class="btn primary">+ New schedule</button>
+      </div>
+      <table class="data" id="sched-table">
+        <thead><tr><th>State</th><th>Name</th><th>Cron (UTC)</th><th>Target</th><th>Scope</th><th>Next run</th><th>Last run</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p class="muted" style="margin-top:10px">Cron is <code>min hour day-of-month month day-of-week</code> in UTC. Examples:
+        <code>0 2 * * 0</code> = Sundays 02:00 · <code>30 3 * * *</code> = daily 03:30 · <code>0 */6 * * *</code> = every 6h.</p>
+    </section>
+
+    <!-- Rollback -->
+    <section id="view-rollback" class="view">
+      <div class="toolbar"><h2>Restore points</h2>
+        <div class="spacer"></div>
+        <button id="btn-refresh-rp" class="btn ghost">Refresh</button>
+      </div>
+      <p class="muted">A restore point is captured automatically before every real upgrade, recording the pre-upgrade package versions so you can roll back.</p>
+      <table class="data" id="rp-table">
+        <thead><tr><th>Created</th><th>Host</th><th>Pkg mgr</th><th>Packages</th><th>Note</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <!-- Jobs -->
+    <section id="view-jobs" class="view">
+      <div class="toolbar"><h2>Jobs</h2><div class="spacer"></div>
+        <button id="btn-refresh-jobs" class="btn ghost">Refresh</button></div>
+      <table class="data" id="jobs-table">
+        <thead><tr><th>State</th><th>Kind</th><th>Title</th><th>Created</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  </main>
+
+  <!-- Job log drawer -->
+  <aside id="drawer" class="drawer hidden">
+    <div class="drawer-head">
+      <div><b id="drawer-title">Job</b> <span id="drawer-state" class="pill">…</span></div>
+      <div>
+        <button id="drawer-cancel" class="btn ghost small">Cancel</button>
+        <button id="drawer-close" class="btn ghost small">✕</button>
+      </div>
+    </div>
+    <pre id="drawer-log" class="log"></pre>
+  </aside>
+
+  <!-- Add host modal -->
+  <div id="modal-host" class="modal hidden">
+    <div class="modal-box">
+      <h2>Add host</h2>
+      <div class="form-grid">
+        <label>Name<input id="h-name" /></label>
+        <label>Address<input id="h-address" placeholder="hostname or IP" /></label>
+        <label>Port<input id="h-port" type="number" value="22" /></label>
+        <label>Username<input id="h-username" value="root" /></label>
+        <label>Auth method
+          <select id="h-auth"><option value="key">SSH key</option><option value="password">Password</option></select>
+        </label>
+        <label id="wrap-key">Private key path<input id="h-key" placeholder="~/.ssh/id_ed25519" /></label>
+        <label id="wrap-keypass" class="hidden">Key passphrase<input id="h-keypass" type="password" /></label>
+        <label id="wrap-password" class="hidden">Password<input id="h-password" type="password" /></label>
+        <label>Group<input id="h-group" placeholder="e.g. web-cluster" /></label>
+        <label>Role<input id="h-role" placeholder="e.g. web" /></label>
+        <label class="check inline"><input type="checkbox" id="h-become" checked /> Use sudo</label>
+        <label id="wrap-becomepw">sudo password<input id="h-becomepw" type="password" placeholder="blank if NOPASSWD" /></label>
+        <label class="check inline"><input type="checkbox" id="h-canary" /> Canary (patch first)</label>
+        <label class="check inline"><input type="checkbox" id="h-sim" /> Simulated (demo)</label>
+        <label id="wrap-simdistro" class="hidden">Simulated distro
+          <select id="h-simdistro">
+            <option value="ubuntu">Ubuntu (apt)</option>
+            <option value="rocky">Rocky (dnf)</option>
+            <option value="opensuse">openSUSE (zypper)</option>
+            <option value="arch">Arch (pacman)</option>
+            <option value="alpine">Alpine (apk)</option>
+          </select>
+        </label>
+      </div>
+      <div id="host-test-result" class="test-result hidden"></div>
+      <div class="modal-actions">
+        <button id="host-cancel" class="btn ghost">Cancel</button>
+        <button id="host-test" class="btn">Test connection</button>
+        <button id="host-save" class="btn primary">Save host</button>
+      </div>
+      <p id="host-error" class="error"></p>
+    </div>
+  </div>
+
+  <!-- Schedule modal -->
+  <div id="modal-schedule" class="modal hidden">
+    <div class="modal-box">
+      <h2 id="sched-title">New schedule</h2>
+      <div class="form-grid">
+        <label>Name<input id="s-name" placeholder="Weekly security patch" /></label>
+        <label>Cron (UTC)<input id="s-cron" value="0 2 * * 0" /></label>
+        <label>Target
+          <select id="s-target"><option value="all">All hosts</option>
+            <option value="group">A group</option><option value="hosts">Selected hosts (Fleet)</option></select>
+        </label>
+        <label id="wrap-s-group" class="hidden">Group name<input id="s-group" placeholder="web-cluster" /></label>
+        <label>Strategy
+          <select id="s-strategy"><option value="rolling">Rolling</option>
+            <option value="security_first">Security first</option>
+            <option value="all_at_once">All at once</option></select>
+        </label>
+        <label>Max per group<input id="s-parallel" type="number" value="1" min="1" /></label>
+        <label>Reboot
+          <select id="s-reboot"><option value="if_required">If required</option>
+            <option value="never">Never</option><option value="always">Always</option></select>
+        </label>
+        <label>Window (min)<input id="s-window" type="number" value="120" /></label>
+        <label class="check inline"><input type="checkbox" id="s-security" checked /> Security updates only</label>
+        <label class="check inline"><input type="checkbox" id="s-enabled" checked /> Enabled</label>
+        <label class="check inline"><input type="checkbox" id="s-dry" /> Dry run (log only)</label>
+      </div>
+      <div class="modal-actions">
+        <button id="sched-cancel" class="btn ghost">Cancel</button>
+        <button id="sched-save" class="btn primary">Save schedule</button>
+      </div>
+      <p id="sched-error" class="error"></p>
+    </div>
+  </div>
+
+  <!-- Install options modal -->
+  <div id="modal-install" class="modal hidden">
+    <div class="modal-box">
+      <h2>Install <span id="install-pkg"></span></h2>
+      <p class="muted" id="install-host-info"></p>
+      <details open>
+        <summary>Default install</summary>
+        <p class="muted">Installs the latest version from the default repositories with recommended dependencies.</p>
+      </details>
+      <details>
+        <summary>Advanced options</summary>
+        <div class="form-grid">
+          <label>Pin version<input id="i-version" placeholder="leave blank for latest" /></label>
+          <label>From repo<input id="i-repo" placeholder="enable a specific repo" /></label>
+          <label class="check inline"><input type="checkbox" id="i-norec" /> Skip recommended deps</label>
+          <label class="check inline"><input type="checkbox" id="i-reinstall" /> Reinstall</label>
+          <label class="check inline"><input type="checkbox" id="i-downgrade" /> Allow downgrade</label>
+          <label>Extra flags<input id="i-extra" placeholder="space separated" /></label>
+        </div>
+      </details>
+      <div class="modal-actions">
+        <button id="install-cancel" class="btn ghost">Cancel</button>
+        <button id="install-dry" class="btn">Dry run</button>
+        <button id="install-go" class="btn primary">Install</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
