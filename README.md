@@ -23,6 +23,7 @@ install applications with default or advanced options.
 | **Connectivity** | SSH key **or** password auth per host, optional `sudo` privilege escalation with password. |
 | **Update scan** | Lists available package updates per host and flags the security ones. |
 | **Vulnerabilities** | Correlates CVEs / security advisories from the distro's own security metadata (dnf `updateinfo`, apt security origin, zypper patches, `arch-audit`). |
+| **Health / log diagnostics** | Scans each host's logs (journald, dmesg, syslog) plus systemd state and disk usage, and classifies anything that threatens stability — failed services, kernel/driver faults, out-of-memory kills, filesystem I/O errors, full disks, crashes — into ranked findings with a per-host risk level and fleet summary. |
 | **Minimal-downtime planning** | Orders hosts into phases: canaries first, rolling batches that never take a whole replica *group* down at once, or security-first / all-at-once. Estimates per-phase downtime and total wallclock. |
 | **Execution** | Runs updates/upgrades as background jobs with **live output streaming** over WebSocket, optional reboot handling, and automatic re-scan afterwards. |
 | **App search & install** | Search a host's repositories (names **and** descriptions); install with a **default** one-click path or **advanced** options (pin version, enable repo, skip recommends, reinstall, allow downgrade, dry-run, extra flags). |
@@ -133,6 +134,7 @@ mlinux/
   jobs.py        Background job manager, executor, live streaming
   scanner.py     Connect → detect → list updates → correlate CVEs
   planner.py     Minimal-downtime phase planner
+  health.py      Log collection + instability classification
   scheduler.py   Cron matcher + maintenance-window auto-upgrade loop
   packages.py    Package-manager adapters (apt/dnf/zypper/pacman/apk)
   pkgscan.py     Offline security scanner for uploaded package files

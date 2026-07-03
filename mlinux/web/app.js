@@ -46,6 +46,7 @@ function switchView(name) {
   $$(".tab").forEach(t => t.classList.toggle("active", t.dataset.view === name));
   $$(".view").forEach(v => v.classList.toggle("active", v.id === `view-${name}`));
   if (name === "vulns") loadVulns();
+  if (name === "health") loadHealth();
   if (name === "apps") populateAppsHosts();
   if (name === "jobs") loadJobs();
   if (name === "plan") updatePlanTarget();
@@ -104,6 +105,7 @@ function renderFleet() {
           <button class="btn small menu-btn" data-menu="${h.id}">Actions ▾</button>
           <div class="menu hidden" data-menu-for="${h.id}">
             <button data-act="scan" data-id="${h.id}">Scan updates</button>
+            <button data-act="health" data-id="${h.id}">Health check</button>
             <button data-act="test" data-id="${h.id}">Test connection</button>
             <button data-act="ssh" data-id="${h.id}">SSH terminal</button>
             <button data-act="script" data-id="${h.id}">Run script…</button>
@@ -149,6 +151,7 @@ async function hostAction(act, id) {
   const name = host ? host.name : String(id);
   switch (act) {
     case "scan": startScan([id]); break;
+    case "health": startHealth([id]); break;
     case "test": testHostCard(id); break;
     case "ssh": openTerminal(id); break;
     case "script": openScript([id], [name]); break;
@@ -248,6 +251,95 @@ async function loadVulns() {
   }
 }
 $("#btn-refresh-vulns").addEventListener("click", loadVulns);
+
+// --------------------------------------------------------------------------
+// Health / log diagnostics
+// --------------------------------------------------------------------------
+const RISK_SEV = { critical: "critical", high: "high", medium: "medium", low: "low", none: "low" };
+let healthReports = {};
+
+async function loadHealth() {
+  const data = await api("/api/health");
+  healthReports = {};
+  data.reports.forEach(r => { healthReports[r.host_id] = r; });
+  $("#health-info").textContent = data.at_risk
+    ? `${data.at_risk} host(s) at risk` : (data.reports.length ? "all clear" : "");
+  $("#health-badge").textContent = data.at_risk;
+  $("#health-badge").classList.toggle("hidden", !data.at_risk);
+  const tb = $("#health-table tbody");
+  tb.innerHTML = "";
+  if (!data.reports.length) {
+    tb.innerHTML = `<tr><td colspan="7" class="muted">No health scans yet. Click “Scan all”.</td></tr>`;
+    return;
+  }
+  for (const r of data.reports) {
+    if (!r.ok) {
+      const tr = el("tr");
+      tr.innerHTML = `<td><span class="sev unknown">error</span></td><td><b>${esc(r.host_name)}</b></td>
+        <td colspan="4" class="error">${esc(r.error || "scan failed")}</td>
+        <td><button class="btn small" data-hrun="${r.host_id}">Retry</button></td>`;
+      tb.appendChild(tr); continue;
+    }
+    const cats = [...new Set(r.findings.slice(0, 4).map(f => f.category))].join(", ");
+    const tr = el("tr");
+    tr.innerHTML = `
+      <td><span class="sev ${RISK_SEV[r.risk] || "low"}">${r.risk}</span></td>
+      <td><b>${esc(r.host_name)}</b></td>
+      <td>${esc(r.system_state || "—")}</td>
+      <td>${r.findings.length}</td>
+      <td class="muted">${esc(cats || "clean")}</td>
+      <td>${fmtTime(r.checked_at)}</td>
+      <td style="white-space:nowrap">
+        <button class="btn small" data-hview="${r.host_id}">Details</button>
+        <button class="btn ghost small" data-hrun="${r.host_id}">Rescan</button>
+      </td>`;
+    tb.appendChild(tr);
+  }
+  tb.querySelectorAll("[data-hview]").forEach(b =>
+    b.addEventListener("click", () => openHealthModal(healthReports[b.dataset.hview])));
+  tb.querySelectorAll("[data-hrun]").forEach(b =>
+    b.addEventListener("click", () => startHealth([+b.dataset.hrun])));
+}
+
+async function startHealth(ids) {
+  if (!ids || !ids.length) return alert("No hosts selected");
+  const { job_id } = await api("/api/health/scan", {
+    method: "POST", body: JSON.stringify({ host_ids: ids }),
+  });
+  openDrawer(job_id, "Health / log scan", () => { loadHealth(); loadHosts(); });
+}
+
+function openHealthModal(r) {
+  if (!r) return;
+  $("#hd-host").textContent = r.host_name;
+  const risk = $("#hd-risk");
+  risk.textContent = r.risk; risk.className = `sev ${RISK_SEV[r.risk] || "low"}`;
+  $("#hd-meta").innerHTML = `systemd state: <b>${esc(r.system_state || "n/a")}</b> · `
+    + `${r.findings.length} finding(s) · checked ${fmtTime(r.checked_at)}`
+    + (r.failed_units.length ? `<br>Failed units: ${esc(r.failed_units.join(", "))}` : "");
+  const fd = $("#hd-findings");
+  if (!r.findings.length) {
+    fd.innerHTML = `<div class="note" style="border-color:var(--green)">No instability indicators found in the logs.</div>`;
+  } else {
+    fd.innerHTML = r.findings.map(f => `
+      <div class="finding">
+        <span class="sev ${f.severity}">${f.severity}</span>
+        <b>${esc(f.title)}</b> <span class="tag">${esc(f.category)}</span>
+        ${f.count > 1 ? `<span class="muted">×${f.count}</span>` : ""}
+        ${f.source ? `<span class="muted"> · ${esc(f.source)}</span>` : ""}
+        ${f.detail ? `<div class="muted">${esc(f.detail)}</div>` : ""}
+        ${f.sample ? `<div class="log-sample">${esc(f.sample)}</div>` : ""}
+      </div>`).join("");
+  }
+  $("#modal-health").classList.remove("hidden");
+}
+$("#hd-close").addEventListener("click", () => $("#modal-health").classList.add("hidden"));
+$("#btn-health-all").addEventListener("click", () => startHealth(state.hosts.map(h => h.id)));
+$("#btn-health-selected").addEventListener("click", () => {
+  if (state.selected.size === 0) return alert("Select hosts in Fleet first");
+  startHealth([...state.selected]);
+});
+$("#btn-health-refresh").addEventListener("click", loadHealth);
 
 // --------------------------------------------------------------------------
 // Plan & Upgrade

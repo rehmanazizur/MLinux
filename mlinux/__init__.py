@@ -7,4 +7,4 @@ with live output, and lets you search and install applications with default or
 advanced options.
 """
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"

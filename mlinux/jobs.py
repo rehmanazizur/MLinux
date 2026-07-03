@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import AsyncIterator, Optional
 
-from . import db, packages, planner
+from . import db, health, packages, planner
 from .models import (InstallOptions, Job, JobKind, JobLine, JobState, PlanRequest,
                      RestorePoint, UpgradePlan)
 from .scanner import scan_host
@@ -133,6 +133,12 @@ class JobManager:
     def submit_reboot(self, host_ids: list[int]) -> Job:
         job = self._new_job(JobKind.reboot, f"Reboot {len(host_ids)} host(s)", host_ids)
         self._tasks[job.id] = asyncio.create_task(self._run_reboot(job, host_ids))
+        return job
+
+    def submit_health(self, host_ids: list[int]) -> Job:
+        job = self._new_job(JobKind.health,
+                            f"Health / log scan of {len(host_ids)} host(s)", host_ids)
+        self._tasks[job.id] = asyncio.create_task(self._run_health(job, host_ids))
         return job
 
     def submit_deploy(self, pkg, local_path: str, host_ids: list[int]) -> Job:
@@ -349,6 +355,44 @@ class JobManager:
                 failed += 0 if r is True else 1
             self._finish(job, JobState.success if not failed else JobState.failed,
                          hosts_ok=ok, hosts_failed=failed)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            self._emit(job, str(exc), stream="stderr")
+            self._finish(job, JobState.failed, error=str(exc))
+
+    async def _run_health(self, job: Job, host_ids: list[int]) -> None:
+        job.state = JobState.running
+        ok = failed = 0
+        try:
+            async def one(hid: int):
+                host = db.get_host(hid)
+                if not host:
+                    return None
+                self._emit(job, "collecting logs & system state…", host=host.name,
+                           stream="system")
+                rep = await health.check_host(host)
+                if rep.ok:
+                    crit = sum(1 for f in rep.findings if f.severity in ("critical", "high"))
+                    self._emit(job, f"risk={rep.risk} · {len(rep.findings)} finding(s), "
+                               f"{crit} high/critical · state={rep.system_state or 'n/a'}",
+                               host=host.name)
+                    for f in rep.findings[:8]:
+                        self._emit(job, f"[{f.severity}] {f.title}"
+                                   + (f" (x{f.count})" if f.count > 1 else ""),
+                                   host=host.name)
+                else:
+                    self._emit(job, rep.error or "failed", host=host.name, stream="stderr")
+                return rep
+
+            reports = await asyncio.gather(*(one(h) for h in host_ids))
+            for r in reports:
+                if r is None:
+                    continue
+                ok += 1 if r.ok else 0
+                failed += 0 if r.ok else 1
+            self._finish(job, JobState.success if not failed else JobState.failed,
+                         checked=ok, failed=failed)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001

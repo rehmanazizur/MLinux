@@ -11,8 +11,8 @@ import threading
 from typing import Any, Optional
 
 from . import config
-from .models import (Host, HostIn, RestorePoint, Schedule, ScheduleIn, ScanResult,
-                     UploadedPackage)
+from .models import (HealthReport, Host, HostIn, RestorePoint, Schedule, ScheduleIn,
+                     ScanResult, UploadedPackage)
 
 _LOCK = threading.Lock()
 
@@ -40,6 +40,10 @@ CREATE TABLE IF NOT EXISTS packages (
     id TEXT PRIMARY KEY,
     uploaded_at TEXT NOT NULL,
     data TEXT NOT NULL           -- JSON of the UploadedPackage
+);
+CREATE TABLE IF NOT EXISTS health (
+    host_id INTEGER PRIMARY KEY,
+    data TEXT NOT NULL           -- JSON of the latest HealthReport
 );
 """
 
@@ -118,6 +122,7 @@ def delete_host(host_id: int) -> None:
     with _LOCK, _conn() as c:
         c.execute("DELETE FROM hosts WHERE id=?", (host_id,))
         c.execute("DELETE FROM scans WHERE host_id=?", (host_id,))
+        c.execute("DELETE FROM health WHERE host_id=?", (host_id,))
 
 
 def update_host_facts(host_id: int, facts: dict[str, Any]) -> None:
@@ -256,3 +261,30 @@ def get_package(pkg_id: str) -> Optional[UploadedPackage]:
 def delete_package(pkg_id: str) -> None:
     with _LOCK, _conn() as c:
         c.execute("DELETE FROM packages WHERE id=?", (pkg_id,))
+
+
+# --------------------------------------------------------------------------- #
+# Health reports
+# --------------------------------------------------------------------------- #
+def save_health(report: HealthReport) -> None:
+    with _LOCK, _conn() as c:
+        c.execute(
+            "INSERT OR REPLACE INTO health (host_id, data) VALUES (?, ?)",
+            (report.host_id, report.model_dump_json()))
+
+
+def get_health(host_id: int) -> Optional[HealthReport]:
+    with _LOCK, _conn() as c:
+        row = c.execute("SELECT data FROM health WHERE host_id=?", (host_id,)).fetchone()
+    return HealthReport(**json.loads(row["data"])) if row else None
+
+
+def all_health() -> dict[int, HealthReport]:
+    with _LOCK, _conn() as c:
+        rows = c.execute("SELECT host_id, data FROM health").fetchall()
+    return {r["host_id"]: HealthReport(**json.loads(r["data"])) for r in rows}
+
+
+def delete_health(host_id: int) -> None:
+    with _LOCK, _conn() as c:
+        c.execute("DELETE FROM health WHERE host_id=?", (host_id,))

@@ -186,6 +186,9 @@ summary { cursor: pointer; font-weight: 600; }
 .finding { padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px;
   margin: 6px 0; background: var(--panel2); }
 .finding .sev { margin-right: 6px; }
+.log-sample { margin-top: 6px; padding: 6px 8px; background: #05070a; border-radius: 4px;
+  font-family: Consolas, monospace; font-size: 11px; color: #9fb4c4; overflow-x: auto;
+  white-space: pre; }
 input[type=file] { padding: 6px; }
 input[type=file]::file-selector-button { background: var(--panel2); color: var(--text);
   border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; margin-right: 8px; cursor: pointer; }

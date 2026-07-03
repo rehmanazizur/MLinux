@@ -25,6 +25,7 @@
   <nav class="tabs">
     <button class="tab active" data-view="fleet">Fleet</button>
     <button class="tab" data-view="vulns">Vulnerabilities <span id="vuln-badge" class="pill hidden">0</span></button>
+    <button class="tab" data-view="health">Health <span id="health-badge" class="pill hidden">0</span></button>
     <button class="tab" data-view="plan">Plan &amp; Upgrade</button>
     <button class="tab" data-view="apps">Apps</button>
     <button class="tab" data-view="packages">Packages</button>
@@ -59,6 +60,24 @@
       </div>
       <table class="data" id="vuln-table">
         <thead><tr><th>Severity</th><th>CVE / Advisory</th><th>Package</th><th>Fixed in</th><th>Host</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <!-- Health / log diagnostics -->
+    <section id="view-health" class="view">
+      <div class="toolbar">
+        <h2>System health &amp; log diagnostics</h2>
+        <span id="health-info" class="muted"></span>
+        <div class="spacer"></div>
+        <button id="btn-health-selected" class="btn">Scan selected</button>
+        <button id="btn-health-all" class="btn primary">Scan all</button>
+        <button id="btn-health-refresh" class="btn ghost">Refresh</button>
+      </div>
+      <p class="muted">Collects failed services, kernel/driver faults, out-of-memory events, filesystem I/O errors,
+        full disks and crashes from each host's logs (journald / dmesg / syslog) and flags what may destabilise the system.</p>
+      <table class="data" id="health-table">
+        <thead><tr><th>Risk</th><th>Host</th><th>systemd</th><th>Findings</th><th>Top issues</th><th>Checked</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
     </section>
@@ -261,6 +280,18 @@
         <button id="sched-save" class="btn primary">Save schedule</button>
       </div>
       <p id="sched-error" class="error"></p>
+    </div>
+  </div>
+
+  <!-- Health details modal -->
+  <div id="modal-health" class="modal hidden">
+    <div class="modal-box">
+      <h2>Health — <span id="hd-host"></span> <span id="hd-risk" class="sev"></span></h2>
+      <p class="muted" id="hd-meta"></p>
+      <div id="hd-findings"></div>
+      <div class="modal-actions">
+        <button id="hd-close" class="btn primary">Close</button>
+      </div>
     </div>
   </div>
 

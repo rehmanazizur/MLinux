@@ -20,7 +20,7 @@ from .models import (Host, HostIn, InstallOptions, PlanRequest, ScanResult,
                      Schedule, ScheduleIn, TestResult, UploadedPackage)
 from .scheduler import Scheduler, next_run
 
-app = FastAPI(title="MLinux", version="1.2.0")
+app = FastAPI(title="MLinux", version="1.3.0")
 scheduler = Scheduler(manager)
 
 
@@ -120,6 +120,40 @@ async def vulnerabilities() -> dict:
     order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "unknown": 4}
     out.sort(key=lambda v: order.get(v["severity"], 5))
     return {"vulnerabilities": out, "count": len(out)}
+
+
+# --------------------------------------------------------------------------- #
+# System health / log diagnostics
+# --------------------------------------------------------------------------- #
+class HealthRequest(BaseModel):
+    host_ids: Optional[list[int]] = None
+
+
+@app.post("/api/health/scan")
+async def start_health(req: HealthRequest):
+    ids = req.host_ids or [h.id for h in db.list_hosts()]
+    if not ids:
+        raise HTTPException(400, "no hosts")
+    job = manager.submit_health(ids)
+    return {"job_id": job.id}
+
+
+@app.get("/api/health")
+async def health_summary():
+    reports = db.all_health()
+    order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "none": 4}
+    items = [r.model_dump() for r in reports.values()]
+    items.sort(key=lambda r: order.get(r["risk"], 5))
+    return {"reports": items,
+            "at_risk": sum(1 for r in items if r["risk"] in ("critical", "high"))}
+
+
+@app.get("/api/health/{host_id}")
+async def health_one(host_id: int):
+    rep = db.get_health(host_id)
+    if not rep:
+        return None
+    return rep.model_dump()
 
 
 # --------------------------------------------------------------------------- #

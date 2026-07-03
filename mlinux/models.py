@@ -196,6 +196,7 @@ class JobKind(str, Enum):
     command = "command"
     reboot = "reboot"
     deploy = "deploy"
+    health = "health"
 
 
 class JobState(str, Enum):
@@ -312,6 +313,35 @@ class UploadedPackage(BaseModel):
     def blocking(self) -> bool:
         """True when findings warrant a disclaimer before install."""
         return any(f.severity in ("critical", "high", "medium") for f in self.findings)
+
+
+# --------------------------------------------------------------------------- #
+# System health / log diagnostics
+# --------------------------------------------------------------------------- #
+HealthCategory = Literal["service", "kernel", "driver", "disk", "memory",
+                         "filesystem", "app", "security", "packages", "other"]
+
+
+class HealthFinding(BaseModel):
+    category: HealthCategory = "other"
+    severity: Severity = "unknown"
+    title: str
+    detail: Optional[str] = None
+    source: Optional[str] = None        # journal|dmesg|systemctl|df|syslog|dpkg
+    count: int = 1
+    sample: Optional[str] = None        # a representative log line
+
+
+class HealthReport(BaseModel):
+    host_id: int
+    host_name: str
+    ok: bool = False
+    error: Optional[str] = None
+    checked_at: Optional[str] = None
+    system_state: Optional[str] = None  # systemd: running|degraded|...
+    risk: str = "none"                  # critical|high|medium|low|none
+    failed_units: list[str] = Field(default_factory=list)
+    findings: list[HealthFinding] = Field(default_factory=list)
 
 
 # --------------------------------------------------------------------------- #
