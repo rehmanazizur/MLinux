@@ -44,11 +44,6 @@ class HostIn(BaseModel):
         None, description="Free-form window label, e.g. 'Sun 02:00-04:00 UTC'"
     )
 
-    # Demo / offline mode: a synthetic host that responds with canned data so the
-    # dashboard is fully explorable without real infrastructure.
-    simulated: bool = False
-    sim_distro: Optional[str] = Field(None, description="Distro id for a simulated host")
-
 
 class Host(HostIn):
     id: int

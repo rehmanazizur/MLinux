@@ -1,15 +1,9 @@
 """SSH transport abstraction.
 
-Two implementations share one interface:
-
-* ``RealConnection``  — a live SSH session backed by ``asyncssh`` (key OR
-  password auth, optional ``sudo`` privilege escalation, streaming output).
-* ``SimConnection``   — a synthetic host that answers commands from canned
-  fleet data (see :mod:`mlinux.simulator`). Lets the entire product be driven
-  end-to-end with zero real infrastructure (``simulated: true`` on a host).
-
-Callers only ever touch :func:`connect`, ``Connection.run`` and
-``Connection.stream``.
+A live SSH session backed by ``asyncssh`` (key OR password auth, optional
+``sudo`` privilege escalation, streaming output, and interactive PTY shells).
+Callers only ever touch :func:`connect`, :func:`open_shell`, ``Connection.run``
+and ``Connection.stream``.
 """
 from __future__ import annotations
 
@@ -21,7 +15,7 @@ from typing import AsyncIterator, Optional
 from . import config
 from .models import Host
 
-try:  # asyncssh is optional at import time so simulated mode works without it.
+try:  # imported defensively so import never hard-fails before a clear error
     import asyncssh  # type: ignore
 except Exception:  # pragma: no cover - only hit when dependency missing
     asyncssh = None  # type: ignore
@@ -169,123 +163,11 @@ class RealShell(Shell):
         await self._conn.close()
 
 
-class SimConnection(Connection):
-    def __init__(self, host: Host) -> None:
-        from .simulator import SimHost  # local import avoids cycle
-        self._host = host
-        self._sim = SimHost.for_host(host)
-
-    async def run(self, command: str, become: bool = False,
-                  timeout: Optional[int] = None) -> CommandResult:
-        await asyncio.sleep(0.02)  # a little realism
-        rc, out, err = self._sim.execute(command, become=become)
-        return CommandResult(rc, out, err)
-
-    async def stream(self, command: str, become: bool = False
-                     ) -> AsyncIterator[tuple[str, str]]:
-        rc, out, err = self._sim.execute(command, become=become, streaming=True)
-        for line in out.splitlines():
-            await asyncio.sleep(0.05)
-            yield "stdout", line
-        if err.strip():
-            for line in err.splitlines():
-                yield "stderr", line
-        yield "system", f"[exit {rc}]"
-
-    async def open_shell(self, cols: int, rows: int) -> "Shell":
-        return SimShell(self, self._host, self._sim)
-
-    async def close(self) -> None:
-        return None
-
-
-class SimShell(Shell):
-    """A tiny interactive shell for simulated hosts (line-buffered, echoing)."""
-
-    def __init__(self, conn: SimConnection, host: Host, sim) -> None:
-        self._conn = conn
-        self._host = host
-        self._sim = sim
-        self._buf = ""
-        self._q: "asyncio.Queue[Optional[str]]" = asyncio.Queue()
-        self._prompt = f"root@{host.name}:~# "
-        self._q.put_nowait(
-            f"MLinux simulated shell on {host.name} "
-            f"({host.sim_distro or host.distro or 'linux'}). Type 'exit' to close.\r\n")
-        self._q.put_nowait(self._prompt)
-
-    async def read(self) -> str:
-        item = await self._q.get()
-        return "" if item is None else item
-
-    def write(self, data: str) -> None:
-        for ch in data:
-            if ch in ("\r", "\n"):
-                self._q.put_nowait("\r\n")
-                self._handle(self._buf.strip())
-                self._buf = ""
-            elif ch in ("\x7f", "\b"):
-                if self._buf:
-                    self._buf = self._buf[:-1]
-                    self._q.put_nowait("\b \b")
-            elif ch == "\x03":                       # Ctrl-C
-                self._q.put_nowait("^C\r\n" + self._prompt)
-                self._buf = ""
-            elif ch == "\x04":                       # Ctrl-D
-                if not self._buf:
-                    self._q.put_nowait("logout\r\n")
-                    self._q.put_nowait(None)
-            elif ch >= " ":
-                self._buf += ch
-                self._q.put_nowait(ch)               # local echo
-
-    def _handle(self, cmd: str) -> None:
-        if not cmd:
-            self._q.put_nowait(self._prompt)
-            return
-        base = cmd.split()[0]
-        if base in ("exit", "logout"):
-            self._q.put_nowait("logout\r\n")
-            self._q.put_nowait(None)
-            return
-        builtins = {
-            "pwd": "/root",
-            "whoami": "root",
-            "hostname": self._host.name,
-            "ls": "bin  boot  dev  etc  home  lib  root  usr  var",
-            "id": "uid=0(root) gid=0(root) groups=0(root)",
-        }
-        if cmd == "clear":
-            out = "\x1b[2J\x1b[H"
-        elif base in builtins:
-            out = builtins[base] + "\r\n"
-        elif base == "help":
-            out = ("Simulated shell. Try: uname -r, cat /etc/os-release, ls, pwd, "
-                   "whoami, apt/dnf commands, clear, exit\r\n")
-        else:
-            rc, sout, serr = self._sim.execute(cmd, become=True)
-            out = (sout + serr).replace("\n", "\r\n")
-            if not out.strip():
-                out = f"{base}: simulated — no output\r\n"
-        self._q.put_nowait(out)
-        self._q.put_nowait(self._prompt)
-
-    def resize(self, cols: int, rows: int) -> None:
-        return None
-
-    async def close(self) -> None:
-        return None
-
-
 async def connect(host: Host) -> Connection:
     """Open a connection to *host*, returning a :class:`Connection`."""
-    if host.simulated:
-        return SimConnection(host)
-
     if asyncssh is None:
         raise RuntimeError(
-            "asyncssh is not installed; run `pip install -r requirements.txt` "
-            "or mark the host as simulated."
+            "asyncssh is not installed; run `pip install -r requirements.txt`."
         )
 
     opts: dict = {

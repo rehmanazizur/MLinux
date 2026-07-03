@@ -86,7 +86,6 @@ function renderFleet() {
             ${h.group ? `<span class="tag">${esc(h.group)}</span>` : ""}
             ${h.role ? `<span class="tag">${esc(h.role)}</span>` : ""}
             ${h.canary ? `<span class="tag canary">canary</span>` : ""}
-            ${h.simulated ? `<span class="tag">sim</span>` : ""}
             ${h.reboot_required ? `<span class="tag reboot">reboot</span>` : ""}
           </div>
         </div>
@@ -100,18 +99,27 @@ function renderFleet() {
       <div class="host-sub">Last scan: ${fmtTime(h.last_scan)}</div>
       <div class="test-result hidden" data-testbox="${h.id}"></div>
       <div class="card-actions">
-        <button class="btn small" data-test="${h.id}">Test</button>
-        <button class="btn small" data-scan="${h.id}">Scan</button>
-        <button class="btn small" data-ssh="${h.id}">SSH</button>
-        <button class="btn ghost small" data-del="${h.id}">Delete</button>
+        <div class="menu-wrap">
+          <button class="btn small menu-btn" data-menu="${h.id}">Actions ▾</button>
+          <div class="menu hidden" data-menu-for="${h.id}">
+            <button data-act="scan" data-id="${h.id}">Scan updates</button>
+            <button data-act="test" data-id="${h.id}">Test connection</button>
+            <button data-act="ssh" data-id="${h.id}">SSH terminal</button>
+            <button data-act="script" data-id="${h.id}">Run script…</button>
+            <button data-act="reboot" data-id="${h.id}">Reboot…</button>
+            <button data-act="edit" data-id="${h.id}">Edit host</button>
+            <div class="menu-sep"></div>
+            <button data-act="remove" data-id="${h.id}" class="danger">Remove host</button>
+          </div>
+        </div>
       </div>`;
     grid.appendChild(card);
   }
 
-  grid.querySelectorAll("[data-test]").forEach(b =>
-    b.addEventListener("click", () => testHostCard(+b.dataset.test)));
-  grid.querySelectorAll("[data-ssh]").forEach(b =>
-    b.addEventListener("click", () => openTerminal(+b.dataset.ssh)));
+  grid.querySelectorAll(".menu-btn").forEach(b =>
+    b.addEventListener("click", (e) => { e.stopPropagation(); toggleMenu(b.dataset.menu); }));
+  grid.querySelectorAll(".menu [data-act]").forEach(b =>
+    b.addEventListener("click", () => hostAction(b.dataset.act, +b.dataset.id)));
 
   grid.querySelectorAll("input[type=checkbox]").forEach(cb =>
     cb.addEventListener("change", () => {
@@ -119,16 +127,39 @@ function renderFleet() {
       cb.checked ? state.selected.add(id) : state.selected.delete(id);
       renderFleet(); updateSelectionInfo();
     }));
-  grid.querySelectorAll("[data-scan]").forEach(b =>
-    b.addEventListener("click", () => startScan([+b.dataset.scan])));
-  grid.querySelectorAll("[data-del]").forEach(b =>
-    b.addEventListener("click", async () => {
-      if (!confirm("Delete this host?")) return;
-      await api(`/api/hosts/${b.dataset.del}`, { method: "DELETE" });
-      state.selected.delete(+b.dataset.del);
-      await loadHosts();
-    }));
   updateSelectionInfo();
+}
+
+// Per-host actions menu ------------------------------------------------------
+function closeMenus(except) {
+  $$(".menu").forEach(m => { if (m.dataset.menuFor !== except) m.classList.add("hidden"); });
+}
+function toggleMenu(id) {
+  const m = document.querySelector(`.menu[data-menu-for="${id}"]`);
+  const wasHidden = m.classList.contains("hidden");
+  closeMenus();
+  m.classList.toggle("hidden", !wasHidden);
+}
+document.addEventListener("click", () => closeMenus());
+
+async function hostAction(act, id) {
+  closeMenus();
+  const host = state.hosts.find(h => h.id === id);
+  const name = host ? host.name : String(id);
+  switch (act) {
+    case "scan": startScan([id]); break;
+    case "test": testHostCard(id); break;
+    case "ssh": openTerminal(id); break;
+    case "script": openScript([id], [name]); break;
+    case "reboot": rebootHosts([id], [name]); break;
+    case "edit": openEditHost(host); break;
+    case "remove":
+      if (!confirm(`Remove host "${name}"?\n\nThis deletes it from MLinux (the machine itself is not touched).`)) return;
+      await api(`/api/hosts/${id}`, { method: "DELETE" });
+      state.selected.delete(id);
+      await loadHosts();
+      break;
+  }
 }
 
 function updateSelectionInfo() {
@@ -149,13 +180,16 @@ $("#btn-scan-selected").addEventListener("click", () => {
 });
 
 // ---- Run script -----------------------------------------------------------
-$("#btn-run-script").addEventListener("click", () => {
-  if (state.selected.size === 0) return alert("Select hosts first (checkboxes)");
-  const names = state.hosts.filter(h => state.selected.has(h.id)).map(h => h.name);
+let scriptTargets = [];
+function openScript(ids, names) {
+  if (!ids.length) return alert("Select hosts first (checkboxes)");
+  scriptTargets = ids;
   $("#script-host-info").textContent = `Target: ${names.join(", ")}`;
   $("#script-error").textContent = "";
   $("#modal-script").classList.remove("hidden");
-});
+}
+$("#btn-run-script").addEventListener("click", () =>
+  openScript([...state.selected], state.hosts.filter(h => state.selected.has(h.id)).map(h => h.name)));
 $("#script-cancel").addEventListener("click", () => $("#modal-script").classList.add("hidden"));
 $("#script-go").addEventListener("click", async () => {
   const script = $("#script-body").value;
@@ -163,7 +197,7 @@ $("#script-go").addEventListener("click", async () => {
   try {
     const { job_id } = await api("/api/run-script", {
       method: "POST",
-      body: JSON.stringify({ host_ids: [...state.selected], script, become: $("#script-become").checked }),
+      body: JSON.stringify({ host_ids: scriptTargets, script, become: $("#script-become").checked }),
     });
     $("#modal-script").classList.add("hidden");
     openDrawer(job_id, "Run script", () => loadHosts());
@@ -171,19 +205,16 @@ $("#script-go").addEventListener("click", async () => {
 });
 
 // ---- Reboot ---------------------------------------------------------------
-$("#btn-reboot-selected").addEventListener("click", async () => {
-  if (state.selected.size === 0) return alert("Select hosts first (checkboxes)");
-  const names = state.hosts.filter(h => state.selected.has(h.id)).map(h => h.name);
-  if (!confirm(`Reboot ${names.length} host(s)?\n\n${names.join(", ")}`)) return;
+async function rebootHosts(ids, names) {
+  if (!ids.length) return alert("Select hosts first (checkboxes)");
+  if (!confirm(`Reboot ${ids.length} host(s)?\n\n${names.join(", ")}`)) return;
   const { job_id } = await api("/api/reboot", {
-    method: "POST", body: JSON.stringify({ host_ids: [...state.selected] }),
+    method: "POST", body: JSON.stringify({ host_ids: ids }),
   });
   openDrawer(job_id, "Reboot", () => loadHosts());
-});
-$("#btn-seed").addEventListener("click", async () => {
-  await api("/api/hosts/seed", { method: "POST", body: JSON.stringify({}) });
-  await loadHosts();
-});
+}
+$("#btn-reboot-selected").addEventListener("click", () =>
+  rebootHosts([...state.selected], state.hosts.filter(h => state.selected.has(h.id)).map(h => h.name)));
 
 async function startScan(ids) {
   if (!ids.length) return alert("No hosts to scan");
@@ -795,17 +826,48 @@ function closeTerminal() {
 $("#term-close").addEventListener("click", closeTerminal);
 
 // --------------------------------------------------------------------------
-// Add host modal
+// Add / edit host modal
 // --------------------------------------------------------------------------
-$("#btn-add-host").addEventListener("click", () => {
+let editingHostId = null;
+
+function fillHostForm(h) {
+  $("#h-name").value = h?.name || "";
+  $("#h-address").value = h?.address || "";
+  $("#h-port").value = h?.port || 22;
+  $("#h-username").value = h?.username || "root";
+  $("#h-auth").value = h?.auth_method || "key";
+  $("#h-key").value = h?.key_path || "";
+  $("#h-keypass").value = "";
+  $("#h-password").value = "";
+  $("#h-group").value = h?.group || "";
+  $("#h-role").value = h?.role || "";
+  $("#h-become").checked = h ? h.become : true;
+  $("#h-becomepw").value = "";
+  $("#h-canary").checked = h ? h.canary : false;
+  toggleAuthFields();
+}
+function openAddHost() {
+  editingHostId = null;
+  $("#modal-host h2").textContent = "Add host";
+  $("#host-save").textContent = "Save host";
+  fillHostForm(null);
   $("#host-error").textContent = "";
   $("#host-test-result").classList.add("hidden");
   $("#modal-host").classList.remove("hidden");
-});
+}
+function openEditHost(h) {
+  if (!h) return;
+  editingHostId = h.id;
+  $("#modal-host h2").textContent = `Edit host — ${h.name}`;
+  $("#host-save").textContent = "Save changes";
+  fillHostForm(h);
+  $("#host-error").textContent = "";
+  $("#host-test-result").classList.add("hidden");
+  $("#modal-host").classList.remove("hidden");
+}
+$("#btn-add-host").addEventListener("click", openAddHost);
 $("#host-cancel").addEventListener("click", () => $("#modal-host").classList.add("hidden"));
 $("#h-auth").addEventListener("change", toggleAuthFields);
-$("#h-sim").addEventListener("change", () =>
-  $("#wrap-simdistro").classList.toggle("hidden", !$("#h-sim").checked));
 $("#h-become").addEventListener("change", () =>
   $("#wrap-becomepw").classList.toggle("hidden", !$("#h-become").checked));
 function toggleAuthFields() {
@@ -830,8 +892,6 @@ function hostFormBody() {
     become: $("#h-become").checked,
     become_password: $("#h-becomepw").value || null,
     canary: $("#h-canary").checked,
-    simulated: $("#h-sim").checked,
-    sim_distro: $("#h-sim").checked ? $("#h-simdistro").value : null,
   };
 }
 
@@ -839,9 +899,12 @@ $("#host-save").addEventListener("click", async () => {
   const body = hostFormBody();
   if (!body.name) { $("#host-error").textContent = "Name is required"; return; }
   try {
-    await api("/api/hosts", { method: "POST", body: JSON.stringify(body) });
+    if (editingHostId) {
+      await api(`/api/hosts/${editingHostId}`, { method: "PUT", body: JSON.stringify(body) });
+    } else {
+      await api("/api/hosts", { method: "POST", body: JSON.stringify(body) });
+    }
     $("#modal-host").classList.add("hidden");
-    ["h-name", "h-address", "h-key", "h-password", "h-group", "h-role"].forEach(id => $("#" + id).value = "");
     await loadHosts();
   } catch (e) {
     $("#host-error").textContent = e.message;

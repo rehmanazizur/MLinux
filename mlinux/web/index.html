@@ -16,7 +16,6 @@
       </div>
     </div>
     <div class="topbar-actions">
-      <button id="btn-seed" class="btn ghost" title="Create a simulated demo fleet">Seed demo fleet</button>
       <button id="btn-scan-all" class="btn primary">Scan all</button>
       <button id="btn-add-host" class="btn">+ Add host</button>
       <span id="meta" class="meta"></span>
@@ -47,7 +46,7 @@
       <div id="fleet-grid" class="grid"></div>
       <div id="fleet-empty" class="empty hidden">
         <p>No hosts yet.</p>
-        <p class="muted">Click <b>Seed demo fleet</b> to explore with simulated machines, or <b>+ Add host</b> to connect a real one.</p>
+        <p class="muted">Click <b>+ Add host</b> to connect a machine, or import an inventory with <code>mlinux --import inventory.yaml</code>.</p>
       </div>
     </section>
 
@@ -199,16 +198,6 @@
         <label class="check inline"><input type="checkbox" id="h-become" checked /> Use sudo</label>
         <label id="wrap-becomepw">sudo password<input id="h-becomepw" type="password" placeholder="blank if NOPASSWD" /></label>
         <label class="check inline"><input type="checkbox" id="h-canary" /> Canary (patch first)</label>
-        <label class="check inline"><input type="checkbox" id="h-sim" /> Simulated (demo)</label>
-        <label id="wrap-simdistro" class="hidden">Simulated distro
-          <select id="h-simdistro">
-            <option value="ubuntu">Ubuntu (apt)</option>
-            <option value="rocky">Rocky (dnf)</option>
-            <option value="opensuse">openSUSE (zypper)</option>
-            <option value="arch">Arch (pacman)</option>
-            <option value="alpine">Alpine (apk)</option>
-          </select>
-        </label>
       </div>
       <div id="host-test-result" class="test-result hidden"></div>
       <div class="modal-actions">

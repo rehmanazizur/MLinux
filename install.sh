@@ -77,6 +77,6 @@ fi
 
 echo
 echo "MLinux installed. Try it:"
-echo "  mlinux --seed          # explore a simulated fleet"
-echo "  mlinux --import inventory.example.yaml"
+echo "  mlinux                                    # start the dashboard"
+echo "  mlinux --import inventory.example.yaml    # import your hosts first"
 echo "Then open http://127.0.0.1:8760"

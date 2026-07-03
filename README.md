@@ -30,7 +30,7 @@ install applications with default or advanced options.
 | **Rollback** | A **restore point** (pre-upgrade package versions) is captured automatically before every real upgrade; one click downgrades those packages back (`apt --allow-downgrades`, `dnf downgrade`, `zypper --oldpackage`, `pacman -U` from cache, `apk` pin). |
 | **SSH self-test** | One-click connectivity check per host (and on the add-host form before saving): latency, distro facts, and whether `sudo` works. |
 | **Interactive terminal** | Open a live in-browser **SSH shell** to any host (a real PTY over WebSocket) — plus **Run script** (ad-hoc shell script on selected hosts, streamed) and **Reboot** actions. |
-| **Demo mode** | Fully simulated hosts (5 distro profiles) so you can explore every feature with **zero real infrastructure**. |
+| **Per-host actions menu** | Each host has an **Actions** menu: scan, test, SSH, run script, reboot, edit, and **remove**. |
 
 ## Install (lightweight)
 
@@ -55,16 +55,15 @@ Or with pipx (any OS): `pipx install .`  ·  Or a plain venv: `pip install .`
 ## Quick start
 
 ```bash
-# Option A: explore immediately with a simulated fleet
-mlinux --seed
-# Option B: import your real machines
+# Import your machines from an inventory...
 mlinux --import inventory.example.yaml
+# ...or just start and add hosts from the UI
+mlinux
 ```
 (If you didn't run an installer: `pip install -r requirements.txt` then
-`python -m mlinux --seed`.)
+`python -m mlinux`.)
 
-Then open <http://127.0.0.1:8760>. In the UI you can also click **Seed demo
-fleet** or **+ Add host** — no restart needed.
+Then open <http://127.0.0.1:8760> and click **+ Add host** to connect a machine.
 
 ## Scheduling & rollback
 
@@ -136,8 +135,7 @@ mlinux/
   scheduler.py   Cron matcher + maintenance-window auto-upgrade loop
   packages.py    Package-manager adapters (apt/dnf/zypper/pacman/apk)
   distro.py      /etc/os-release detection → package manager
-  ssh_client.py  asyncssh transport + simulated transport
-  simulator.py   Synthetic hosts for demo/offline mode
+  ssh_client.py  asyncssh transport + interactive PTY shell
   apps.py        Live application search
   inventory.py   YAML inventory import
   db.py          SQLite persistence
@@ -145,8 +143,8 @@ mlinux/
 web/             Single-page dashboard (vanilla JS, no build step)
 ```
 
-## Supported / tested
+## Supported
 
-Real execution requires the target host's package manager to be one of the five
-supported families. Simulated mode covers Ubuntu, Rocky, openSUSE, Arch and
-Alpine profiles for end-to-end demos.
+Targets must use one of the five supported package managers: `apt`, `dnf`/`yum`,
+`zypper`, `pacman`, or `apk`. Connectivity is over SSH (key or password) with
+optional `sudo` escalation.

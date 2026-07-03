@@ -10,9 +10,8 @@ subclass that knows how to:
 * build ``install`` and ``upgrade`` shell commands honouring default and
   advanced options.
 
-Adapters emit *stable* shell command strings; the simulator in
-:mod:`mlinux.simulator` recognises those same strings so simulated hosts behave
-like the real thing.
+Each adapter builds shell command strings and parses the tool's output into the
+shared domain models.
 """
 from __future__ import annotations
 
@@ -135,8 +134,10 @@ class Apt(PackageManager):
         return sorted(set(svcs))
 
     async def search(self, conn: Connection, query: str) -> list[AppResult]:
+        # Search package names *and* descriptions so partial / topic queries
+        # (e.g. "web server", "sql") match, not just exact names.
         q = shlex.quote(query)
-        res = await conn.run(f"apt-cache search --names-only {q}")
+        res = await conn.run(f"apt-cache search {q}")
         inst = _installed_matcher(
             (await conn.run("dpkg-query -W -f='${Package}\\n' 2>/dev/null")).stdout)
         out: list[AppResult] = []
@@ -521,8 +522,9 @@ class Apk(PackageManager):
         return "yes" in res.stdout
 
     async def search(self, conn: Connection, query: str) -> list[AppResult]:
+        # -d also searches package descriptions, not only names.
         q = shlex.quote(query)
-        res = await conn.run(f"apk search -v {q} 2>/dev/null")
+        res = await conn.run(f"apk search -v -d {q} 2>/dev/null")
         inst = _installed_matcher(
             (await conn.run("apk info 2>/dev/null")).stdout)
         out: list[AppResult] = []

@@ -28,16 +28,3 @@ hosts:
     auth_method: password
     password: "change-me"
     become_password: "change-me"     # sudo password (omit if NOPASSWD)
-
-  # ---- Simulated hosts (no infrastructure needed; great for a demo) --------
-  - name: sim-rocky
-    address: 10.0.0.31
-    simulated: true
-    sim_distro: rocky
-    become: false
-
-  - name: sim-arch
-    address: 10.0.0.32
-    simulated: true
-    sim_distro: arch
-    become: false

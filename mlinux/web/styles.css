@@ -73,6 +73,16 @@ main { padding: 20px; max-width: 1200px; margin: 0 auto; }
 .stat .n { font-size: 20px; font-weight: 700; }
 .stat .l { font-size: 11px; color: var(--muted); }
 .card-actions { display: flex; gap: 6px; margin-top: 8px; }
+.menu-wrap { position: relative; }
+.menu-btn::after { content: ""; }
+.menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; min-width: 170px;
+  background: var(--panel2); border: 1px solid var(--border); border-radius: 8px;
+  padding: 5px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.menu button { display: block; width: 100%; text-align: left; background: none; border: none;
+  color: var(--text); padding: 7px 10px; border-radius: 5px; font: inherit; cursor: pointer; }
+.menu button:hover { background: rgba(255,255,255,.06); }
+.menu button.danger { color: var(--red); }
+.menu-sep { height: 1px; background: var(--border); margin: 4px 0; }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 5px; }
 .dot.ok { background: var(--green); } .dot.bad { background: var(--red); }
 .dot.unknown { background: var(--muted); }

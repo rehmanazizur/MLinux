@@ -69,6 +69,6 @@ if ($Service) {
 
 Write-Host ""
 Write-Host "MLinux installed. Try it:"
-Write-Host "  mlinux --seed          # explore a simulated fleet"
-Write-Host "  mlinux --import inventory.example.yaml"
+Write-Host "  mlinux                                    # start the dashboard"
+Write-Host "  mlinux --import inventory.example.yaml    # import your hosts first"
 Write-Host "Then open http://127.0.0.1:8760"

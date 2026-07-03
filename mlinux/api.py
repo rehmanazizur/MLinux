@@ -77,33 +77,6 @@ async def test_host_draft(draft: TestHostDraft) -> TestResult:
     return await scanner.test_connection(host)
 
 
-class SeedRequest(BaseModel):
-    reset: bool = False
-
-
-@app.post("/api/hosts/seed")
-async def seed_demo(req: SeedRequest) -> dict:
-    """Populate a simulated demo fleet so the UI is explorable immediately."""
-    demo = [
-        ("web-01", "ubuntu", "web", "web-cluster", True),
-        ("web-02", "ubuntu", "web", "web-cluster", False),
-        ("db-01", "rocky", "db", "db-cluster", False),
-        ("db-02", "rocky", "db", "db-cluster", False),
-        ("cache-01", "opensuse", "cache", None, False),
-        ("build-01", "arch", "ci", None, False),
-        ("edge-01", "alpine", "edge", None, False),
-    ]
-    created = 0
-    for name, distro, role, group, canary in demo:
-        if db.get_host_by_name(name):
-            continue
-        db.add_host(HostIn(name=name, address=f"10.0.0.{created + 10}",
-                           username="root", simulated=True, sim_distro=distro,
-                           role=role, group=group, canary=canary, become=False))
-        created += 1
-    return {"created": created, "total": len(db.list_hosts())}
-
-
 # --------------------------------------------------------------------------- #
 # Scanning
 # --------------------------------------------------------------------------- #
