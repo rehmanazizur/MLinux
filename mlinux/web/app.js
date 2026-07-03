@@ -102,6 +102,7 @@ function renderFleet() {
       <div class="card-actions">
         <button class="btn small" data-test="${h.id}">Test</button>
         <button class="btn small" data-scan="${h.id}">Scan</button>
+        <button class="btn small" data-ssh="${h.id}">SSH</button>
         <button class="btn ghost small" data-del="${h.id}">Delete</button>
       </div>`;
     grid.appendChild(card);
@@ -109,6 +110,8 @@ function renderFleet() {
 
   grid.querySelectorAll("[data-test]").forEach(b =>
     b.addEventListener("click", () => testHostCard(+b.dataset.test)));
+  grid.querySelectorAll("[data-ssh]").forEach(b =>
+    b.addEventListener("click", () => openTerminal(+b.dataset.ssh)));
 
   grid.querySelectorAll("input[type=checkbox]").forEach(cb =>
     cb.addEventListener("change", () => {
@@ -614,6 +617,182 @@ $("#drawer-close").addEventListener("click", () => {
 $("#drawer-cancel").addEventListener("click", async () => {
   if (activeJobId) await api(`/api/jobs/${activeJobId}/cancel`, { method: "POST" });
 });
+
+// --------------------------------------------------------------------------
+// Interactive SSH terminal (minimal VT100 emulator, no external deps)
+// --------------------------------------------------------------------------
+class Term {
+  constructor(el) {
+    this.el = el;
+    this.lines = [""];
+    this.row = 0; this.col = 0;
+    this.maxScroll = 2000;
+  }
+  _line() { while (this.lines.length <= this.row) this.lines.push(""); return this.lines[this.row]; }
+  _set(i, s) { this.lines[i] = s; }
+  _put(ch) {
+    let l = this._line();
+    if (this.col > l.length) l = l.padEnd(this.col, " ");
+    this._set(this.row, l.slice(0, this.col) + ch + l.slice(this.col + 1));
+    this.col++;
+  }
+  feed(data) {
+    for (let i = 0; i < data.length; i++) {
+      const c = data[i], code = data.charCodeAt(i);
+      if (c === "\x1b") { i = this._esc(data, i); continue; }
+      if (c === "\n") { this.row++; this._line(); continue; }
+      if (c === "\r") { this.col = 0; continue; }
+      if (code === 8) { this.col = Math.max(0, this.col - 1); continue; }
+      if (c === "\t") { this.col += 8 - (this.col % 8); continue; }
+      if (code === 7) continue;                 // bell
+      if (code < 32) continue;                  // other control chars
+      this._put(c);
+    }
+    if (this.lines.length > this.maxScroll) {
+      const drop = this.lines.length - this.maxScroll;
+      this.lines.splice(0, drop); this.row -= drop;
+    }
+    this.render();
+  }
+  _esc(data, i) {
+    const next = data[i + 1];
+    if (next === "[") {                          // CSI
+      let j = i + 2, params = "";
+      while (j < data.length && /[0-9;?]/.test(data[j])) params += data[j++];
+      const fin = data[j];
+      this._csi(fin, params);
+      return j;
+    }
+    if (next === "]") {                          // OSC (title) — skip to BEL/ST
+      let j = i + 2;
+      while (j < data.length && data.charCodeAt(j) !== 7 && data[j] !== "\x1b") j++;
+      if (data[j] === "\x1b") j++;               // ST is ESC \
+      return j;
+    }
+    if (next === "(" || next === ")") return i + 2;  // charset select
+    return i + 1;
+  }
+  _csi(fin, params) {
+    const n = parseInt(params, 10) || 1;
+    const nums = params.split(";").map(x => parseInt(x, 10) || 0);
+    switch (fin) {
+      case "m": break;                           // colors — ignored
+      case "K": {                                // erase in line
+        const l = this._line(), mode = parseInt(params, 10) || 0;
+        if (mode === 0) this._set(this.row, l.slice(0, this.col));
+        else if (mode === 1) this._set(this.row, " ".repeat(this.col) + l.slice(this.col));
+        else this._set(this.row, "");
+        break;
+      }
+      case "J": {                                // erase display
+        const mode = parseInt(params, 10) || 0;
+        if (mode === 2 || mode === 3) { this.lines = [""]; this.row = 0; this.col = 0; }
+        else this.lines = this.lines.slice(0, this.row + 1);
+        break;
+      }
+      case "H": case "f":                        // cursor position (1-based)
+        this.row = Math.max(0, (nums[0] || 1) - 1);
+        this.col = Math.max(0, (nums[1] || 1) - 1); this._line(); break;
+      case "A": this.row = Math.max(0, this.row - n); break;
+      case "B": this.row += n; this._line(); break;
+      case "C": this.col += n; break;
+      case "D": this.col = Math.max(0, this.col - n); break;
+      case "G": this.col = Math.max(0, n - 1); break;
+      case "P": {                                // delete chars
+        const l = this._line();
+        this._set(this.row, l.slice(0, this.col) + l.slice(this.col + n)); break;
+      }
+      default: break;
+    }
+  }
+  render() {
+    const esc = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+    const out = this.lines.map((l, r) => {
+      if (r !== this.row) return esc(l);
+      const padded = l.padEnd(this.col + 1, " ");
+      return esc(padded.slice(0, this.col)) +
+        `<span class="term-cursor">${esc(padded[this.col] || " ")}</span>` +
+        esc(padded.slice(this.col + 1));
+    }).join("\n");
+    this.el.innerHTML = out;
+    this.el.scrollTop = this.el.scrollHeight;
+  }
+}
+
+let termWs = null, term = null;
+
+function openTerminal(hostId) {
+  const host = state.hosts.find(h => h.id === hostId);
+  const screen = $("#term-screen");
+  term = new Term(screen);
+  term.lines = [""]; term.render();
+  $("#term-title").textContent = `SSH — ${host ? host.name : hostId}`;
+  const status = $("#term-status");
+  status.textContent = "connecting…"; status.className = "pill running";
+  $("#terminal").classList.remove("hidden");
+  screen.focus();
+
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${proto}://${location.host}/ws/terminal/${hostId}`);
+  termWs = ws;
+  const dims = termDims(screen);
+  ws.onopen = () => {
+    status.textContent = "connected"; status.className = "pill success";
+    ws.send(JSON.stringify({ type: "resize", cols: dims.cols, rows: dims.rows }));
+  };
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === "output") term.feed(msg.data);
+    else if (msg.type === "error") { term.feed(`\r\n[error] ${msg.text}\r\n`); status.textContent = "error"; status.className = "pill failed"; }
+    else if (msg.type === "exit") { term.feed("\r\n[session closed]\r\n"); status.textContent = "closed"; status.className = "pill cancelled"; }
+  };
+  ws.onclose = () => { if (status.textContent === "connected") { status.textContent = "closed"; status.className = "pill cancelled"; } };
+  ws.onerror = () => { status.textContent = "error"; status.className = "pill failed"; };
+}
+
+function termDims(screen) {
+  const probe = el("span", null, "W".repeat(20));
+  probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre";
+  screen.appendChild(probe);
+  const cw = probe.getBoundingClientRect().width / 20;
+  probe.remove();
+  const cols = Math.max(20, Math.floor((screen.clientWidth - 16) / (cw || 8)));
+  const rows = Math.max(6, Math.floor((screen.clientHeight - 12) / 18));
+  return { cols, rows };
+}
+
+function sendKey(data) { if (termWs && termWs.readyState === 1) termWs.send(JSON.stringify({ type: "input", data })); }
+
+$("#term-screen").addEventListener("keydown", (e) => {
+  if (e.metaKey) return;                        // allow browser shortcuts (copy, etc.)
+  let data = null;
+  if (e.ctrlKey && e.key.length === 1 && /[a-z]/i.test(e.key)) {
+    data = String.fromCharCode(e.key.toUpperCase().charCodeAt(0) - 64);   // Ctrl-A..Z
+  } else switch (e.key) {
+    case "Enter": data = "\r"; break;
+    case "Backspace": data = "\x7f"; break;
+    case "Tab": data = "\t"; break;
+    case "Escape": data = "\x1b"; break;
+    case "ArrowUp": data = "\x1b[A"; break;
+    case "ArrowDown": data = "\x1b[B"; break;
+    case "ArrowRight": data = "\x1b[C"; break;
+    case "ArrowLeft": data = "\x1b[D"; break;
+    case "Home": data = "\x1b[H"; break;
+    case "End": data = "\x1b[F"; break;
+    case "Delete": data = "\x1b[3~"; break;
+    default: if (e.key.length === 1 && !e.ctrlKey) data = e.key;
+  }
+  if (data !== null) { e.preventDefault(); sendKey(data); }
+});
+$("#term-screen").addEventListener("paste", (e) => {
+  e.preventDefault();
+  sendKey((e.clipboardData || window.clipboardData).getData("text"));
+});
+function closeTerminal() {
+  if (termWs) { try { termWs.close(); } catch (_) {} termWs = null; }
+  $("#terminal").classList.add("hidden");
+}
+$("#term-close").addEventListener("click", closeTerminal);
 
 // --------------------------------------------------------------------------
 // Add host modal

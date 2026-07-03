@@ -29,6 +29,7 @@ install applications with default or advanced options.
 | **Scheduled maintenance windows** | Cron-based **auto-upgrades** (UTC) targeting all hosts / a group / a selection, with the same strategy + reboot controls. A background scheduler fires jobs when due; "Run now" for on-demand. |
 | **Rollback** | A **restore point** (pre-upgrade package versions) is captured automatically before every real upgrade; one click downgrades those packages back (`apt --allow-downgrades`, `dnf downgrade`, `zypper --oldpackage`, `pacman -U` from cache, `apk` pin). |
 | **SSH self-test** | One-click connectivity check per host (and on the add-host form before saving): latency, distro facts, and whether `sudo` works. |
+| **Interactive terminal** | Open a live in-browser **SSH shell** to any host (a real PTY over WebSocket) — plus **Run script** (ad-hoc shell script on selected hosts, streamed) and **Reboot** actions. |
 | **Demo mode** | Fully simulated hosts (5 distro profiles) so you can explore every feature with **zero real infrastructure**. |
 
 ## Install (lightweight)

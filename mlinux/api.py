@@ -8,7 +8,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, db, packages, planner, scanner, apps
+import asyncio
+
+from . import config, db, packages, planner, scanner, apps, ssh_client
 from .jobs import manager
 from .models import (Host, HostIn, InstallOptions, PlanRequest, ScanResult,
                      Schedule, ScheduleIn, TestResult)
@@ -331,6 +333,67 @@ async def job_stream(ws: WebSocket, job_id: str):
     except WebSocketDisconnect:
         pass
     finally:
+        try:
+            await ws.close()
+        except Exception:
+            pass
+
+
+# --------------------------------------------------------------------------- #
+# Interactive SSH terminal
+# --------------------------------------------------------------------------- #
+@app.websocket("/ws/terminal/{host_id}")
+async def terminal(ws: WebSocket, host_id: int):
+    await ws.accept()
+    host = db.get_host(host_id)
+    if not host:
+        await ws.send_json({"type": "error", "text": "unknown host"})
+        await ws.close()
+        return
+
+    # Optional initial size from the client.
+    cols, rows = 80, 24
+    try:
+        first = await asyncio.wait_for(ws.receive_json(), timeout=5)
+        if first.get("type") == "resize":
+            cols, rows = int(first.get("cols", 80)), int(first.get("rows", 24))
+    except Exception:
+        pass
+
+    try:
+        shell = await ssh_client.open_shell(host, cols, rows)
+    except Exception as exc:  # noqa: BLE001
+        await ws.send_json({"type": "error", "text": f"{type(exc).__name__}: {exc}"})
+        await ws.close()
+        return
+
+    async def pump_out() -> None:
+        while True:
+            chunk = await shell.read()
+            if chunk == "":
+                break
+            await ws.send_json({"type": "output", "data": chunk})
+        await ws.send_json({"type": "exit"})
+
+    async def pump_in() -> None:
+        while True:
+            msg = await ws.receive_json()
+            kind = msg.get("type")
+            if kind == "input":
+                shell.write(msg.get("data", ""))
+            elif kind == "resize":
+                shell.resize(int(msg.get("cols", 80)), int(msg.get("rows", 24)))
+
+    out_task = asyncio.create_task(pump_out())
+    in_task = asyncio.create_task(pump_in())
+    try:
+        await asyncio.wait({out_task, in_task}, return_when=asyncio.FIRST_COMPLETED)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        for t in (out_task, in_task):
+            t.cancel()
+        await shell.close()
         try:
             await ws.close()
         except Exception:

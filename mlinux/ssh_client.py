@@ -66,6 +66,28 @@ class Connection:
         raise NotImplementedError
         yield  # pragma: no cover - makes this an async generator
 
+    async def open_shell(self, cols: int, rows: int) -> "Shell":
+        """Start an interactive PTY shell session."""
+        raise NotImplementedError
+
+    async def close(self) -> None:
+        raise NotImplementedError
+
+
+class Shell:
+    """An interactive terminal session (bidirectional byte stream + resize)."""
+
+    async def read(self) -> str:
+        """Return the next chunk of terminal output, or '' at EOF."""
+        raise NotImplementedError
+
+    def write(self, data: str) -> None:
+        """Send keystrokes/input to the remote shell."""
+        raise NotImplementedError
+
+    def resize(self, cols: int, rows: int) -> None:
+        raise NotImplementedError
+
     async def close(self) -> None:
         raise NotImplementedError
 
@@ -102,12 +124,49 @@ class RealConnection(Connection):
             await proc.wait()
             yield "system", f"[exit {proc.exit_status}]"
 
+    async def open_shell(self, cols: int, rows: int) -> "Shell":
+        proc = await self._conn.create_process(
+            term_type="xterm-256color", term_size=(cols, rows),
+            encoding="utf-8", errors="replace")
+        return RealShell(self, proc)
+
     async def close(self) -> None:
         self._conn.close()
         try:
             await self._conn.wait_closed()
         except Exception:
             pass
+
+
+class RealShell(Shell):
+    def __init__(self, conn: RealConnection, proc) -> None:
+        self._conn = conn
+        self._proc = proc
+
+    async def read(self) -> str:
+        try:
+            return await self._proc.stdout.read(4096)
+        except Exception:
+            return ""
+
+    def write(self, data: str) -> None:
+        try:
+            self._proc.stdin.write(data)
+        except Exception:
+            pass
+
+    def resize(self, cols: int, rows: int) -> None:
+        try:
+            self._proc.change_terminal_size(cols, rows)
+        except Exception:
+            pass
+
+    async def close(self) -> None:
+        try:
+            self._proc.close()
+        except Exception:
+            pass
+        await self._conn.close()
 
 
 class SimConnection(Connection):
@@ -132,6 +191,87 @@ class SimConnection(Connection):
             for line in err.splitlines():
                 yield "stderr", line
         yield "system", f"[exit {rc}]"
+
+    async def open_shell(self, cols: int, rows: int) -> "Shell":
+        return SimShell(self, self._host, self._sim)
+
+    async def close(self) -> None:
+        return None
+
+
+class SimShell(Shell):
+    """A tiny interactive shell for simulated hosts (line-buffered, echoing)."""
+
+    def __init__(self, conn: SimConnection, host: Host, sim) -> None:
+        self._conn = conn
+        self._host = host
+        self._sim = sim
+        self._buf = ""
+        self._q: "asyncio.Queue[Optional[str]]" = asyncio.Queue()
+        self._prompt = f"root@{host.name}:~# "
+        self._q.put_nowait(
+            f"MLinux simulated shell on {host.name} "
+            f"({host.sim_distro or host.distro or 'linux'}). Type 'exit' to close.\r\n")
+        self._q.put_nowait(self._prompt)
+
+    async def read(self) -> str:
+        item = await self._q.get()
+        return "" if item is None else item
+
+    def write(self, data: str) -> None:
+        for ch in data:
+            if ch in ("\r", "\n"):
+                self._q.put_nowait("\r\n")
+                self._handle(self._buf.strip())
+                self._buf = ""
+            elif ch in ("\x7f", "\b"):
+                if self._buf:
+                    self._buf = self._buf[:-1]
+                    self._q.put_nowait("\b \b")
+            elif ch == "\x03":                       # Ctrl-C
+                self._q.put_nowait("^C\r\n" + self._prompt)
+                self._buf = ""
+            elif ch == "\x04":                       # Ctrl-D
+                if not self._buf:
+                    self._q.put_nowait("logout\r\n")
+                    self._q.put_nowait(None)
+            elif ch >= " ":
+                self._buf += ch
+                self._q.put_nowait(ch)               # local echo
+
+    def _handle(self, cmd: str) -> None:
+        if not cmd:
+            self._q.put_nowait(self._prompt)
+            return
+        base = cmd.split()[0]
+        if base in ("exit", "logout"):
+            self._q.put_nowait("logout\r\n")
+            self._q.put_nowait(None)
+            return
+        builtins = {
+            "pwd": "/root",
+            "whoami": "root",
+            "hostname": self._host.name,
+            "ls": "bin  boot  dev  etc  home  lib  root  usr  var",
+            "id": "uid=0(root) gid=0(root) groups=0(root)",
+        }
+        if cmd == "clear":
+            out = "\x1b[2J\x1b[H"
+        elif base in builtins:
+            out = builtins[base] + "\r\n"
+        elif base == "help":
+            out = ("Simulated shell. Try: uname -r, cat /etc/os-release, ls, pwd, "
+                   "whoami, apt/dnf commands, clear, exit\r\n")
+        else:
+            rc, sout, serr = self._sim.execute(cmd, become=True)
+            out = (sout + serr).replace("\n", "\r\n")
+            if not out.strip():
+                out = f"{base}: simulated — no output\r\n"
+        self._q.put_nowait(out)
+        self._q.put_nowait(self._prompt)
+
+    def resize(self, cols: int, rows: int) -> None:
+        return None
 
     async def close(self) -> None:
         return None
@@ -167,3 +307,13 @@ async def connect(host: Host) -> Connection:
         asyncssh.connect(**opts), timeout=config.SSH_CONNECT_TIMEOUT
     )
     return RealConnection(host, conn)
+
+
+async def open_shell(host: Host, cols: int = 80, rows: int = 24) -> Shell:
+    """Connect to *host* and start an interactive PTY shell."""
+    conn = await connect(host)
+    try:
+        return await conn.open_shell(cols, rows)
+    except Exception:
+        await conn.close()
+        raise

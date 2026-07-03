@@ -167,6 +167,18 @@
     <pre id="drawer-log" class="log"></pre>
   </aside>
 
+  <!-- Interactive SSH terminal -->
+  <div id="terminal" class="terminal-overlay hidden">
+    <div class="terminal-head">
+      <b id="term-title">Terminal</b>
+      <span id="term-status" class="pill running">connecting…</span>
+      <div class="spacer"></div>
+      <span class="muted" style="font-size:11px">Ctrl-C / Ctrl-D work · type 'exit' to close</span>
+      <button id="term-close" class="btn ghost small">✕ Close</button>
+    </div>
+    <div id="term-screen" class="term-screen" tabindex="0"></div>
+  </div>
+
   <!-- Add host modal -->
   <div id="modal-host" class="modal hidden">
     <div class="modal-box">
