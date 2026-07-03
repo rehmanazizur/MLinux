@@ -41,6 +41,8 @@
         <span id="selection-info" class="muted">0 selected</span>
         <div class="spacer"></div>
         <button id="btn-scan-selected" class="btn">Scan selected</button>
+        <button id="btn-run-script" class="btn">Run script</button>
+        <button id="btn-reboot-selected" class="btn danger">Reboot</button>
       </div>
       <div id="fleet-grid" class="grid"></div>
       <div id="fleet-empty" class="empty hidden">
@@ -238,6 +240,25 @@
         <button id="sched-save" class="btn primary">Save schedule</button>
       </div>
       <p id="sched-error" class="error"></p>
+    </div>
+  </div>
+
+  <!-- Run script modal -->
+  <div id="modal-script" class="modal hidden">
+    <div class="modal-box">
+      <h2>Run script</h2>
+      <p class="muted" id="script-host-info"></p>
+      <label>Shell script (runs via the remote shell on each host)
+        <textarea id="script-body" rows="10" spellcheck="false"
+          placeholder="#!/usr/bin/env bash&#10;set -e&#10;df -h&#10;systemctl restart nginx"></textarea>
+      </label>
+      <label class="check inline" style="margin-top:8px"><input type="checkbox" id="script-become" checked /> Run with sudo (root)</label>
+      <div class="note">Scripts run exactly as written on every selected host. Double-check destructive commands.</div>
+      <div class="modal-actions">
+        <button id="script-cancel" class="btn ghost">Cancel</button>
+        <button id="script-go" class="btn primary">Run on selected hosts</button>
+      </div>
+      <p id="script-error" class="error"></p>
     </div>
   </div>
 

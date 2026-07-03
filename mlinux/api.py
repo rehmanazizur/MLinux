@@ -178,6 +178,34 @@ async def start_install(req: InstallRequest):
     return {"job_id": job.id}
 
 
+class RunScriptRequest(BaseModel):
+    host_ids: list[int]
+    script: str
+    become: bool = True
+
+
+@app.post("/api/run-script")
+async def run_script(req: RunScriptRequest):
+    if not req.host_ids:
+        raise HTTPException(400, "no hosts selected")
+    if not req.script.strip():
+        raise HTTPException(400, "empty script")
+    job = manager.submit_run_script(req.host_ids, req.script, req.become)
+    return {"job_id": job.id}
+
+
+class RebootRequest(BaseModel):
+    host_ids: list[int]
+
+
+@app.post("/api/reboot")
+async def reboot_hosts(req: RebootRequest):
+    if not req.host_ids:
+        raise HTTPException(400, "no hosts selected")
+    job = manager.submit_reboot(req.host_ids)
+    return {"job_id": job.id}
+
+
 # --------------------------------------------------------------------------- #
 # App search
 # --------------------------------------------------------------------------- #

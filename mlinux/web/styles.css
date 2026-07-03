@@ -114,9 +114,10 @@ table.data tr:hover td { background: rgba(255,255,255,.02); }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
 label.grow { flex: 1; } label.inline { flex-direction: row; align-items: center; gap: 6px; color: var(--text); }
 label.check { color: var(--text); }
-input, select { background: var(--bg); color: var(--text); border: 1px solid var(--border);
+input, select, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--border);
   border-radius: 6px; padding: 7px 9px; font: inherit; }
-input:focus, select:focus { outline: none; border-color: var(--accent); }
+textarea { width: 100%; font-family: Consolas, "SFMono-Regular", monospace; font-size: 13px; resize: vertical; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
 .btn-group { display: flex; gap: 8px; margin-top: 8px; }
 .check { display: flex; align-items: center; gap: 6px; }
 

@@ -185,7 +185,12 @@ class SimHost:
         if c.strip() == "id -u":
             return 0, "0\n", ""   # simulated sudo always succeeds as root
 
-        # --- reboot / restart ----------------------------------------- #
+        # --- reboot ---------------------------------------------------- #
+        if "shutdown -r" in c or c.strip() == "reboot":
+            return 0, ("Broadcast message: The system is going down for reboot NOW!\n"
+                       "Reboot signal sent (simulated).\n"), ""
+
+        # --- reboot-required / restart -------------------------------- #
         if "/var/run/reboot-required" in c:
             return 0, ("yes" if p["reboot"] else "no") + "\n", ""
         if "needs-restarting -r" in c:
@@ -200,7 +205,15 @@ class SimHost:
             if res is not None:
                 return res
 
-        # Generic no-op success (refresh, makecache, etc.)
+        # Unrecognised command (e.g. an ad-hoc user script): echo a simulated
+        # execution trace so the demo shows meaningful output. Package-manager
+        # metadata commands (refresh/makecache) also land here but their output
+        # is discarded by callers, so this is harmless.
+        lines = [ln for ln in c.strip().splitlines() if ln.strip()]
+        if lines:
+            out = [f"[simulated {p['distro']}] $ {ln}" for ln in lines[:20]]
+            out.append("[simulated] ok")
+            return 0, "\n".join(out) + "\n", ""
         return 0, "", ""
 
     # ------------------------------------------------------------------ #

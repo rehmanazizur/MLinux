@@ -120,6 +120,21 @@ class JobManager:
             self._run_install(job, host_ids, opts))
         return job
 
+    def submit_run_script(self, host_ids: list[int], script: str,
+                          become: bool = True) -> Job:
+        first = script.strip().splitlines()[0] if script.strip() else "(empty)"
+        job = self._new_job(JobKind.command,
+                            f"Run script on {len(host_ids)} host(s): {first[:60]}",
+                            host_ids)
+        self._tasks[job.id] = asyncio.create_task(
+            self._run_script(job, host_ids, script, become))
+        return job
+
+    def submit_reboot(self, host_ids: list[int]) -> Job:
+        job = self._new_job(JobKind.reboot, f"Reboot {len(host_ids)} host(s)", host_ids)
+        self._tasks[job.id] = asyncio.create_task(self._run_reboot(job, host_ids))
+        return job
+
     def cancel(self, job_id: str) -> bool:
         task = self._tasks.get(job_id)
         job = self._jobs.get(job_id)
@@ -159,12 +174,14 @@ class JobManager:
             self._emit(job, str(exc), stream="stderr")
             self._finish(job, JobState.failed, error=str(exc))
 
-    async def _apply_host(self, job: Job, host, cmd: str) -> bool:
-        self._emit(job, f"$ {cmd}", host=host.name, stream="system")
+    async def _apply_host(self, job: Job, host, cmd: str,
+                          become: bool = True, echo: bool = True) -> bool:
+        if echo:
+            self._emit(job, f"$ {cmd}", host=host.name, stream="system")
         conn = None
         try:
             conn = await connect(host)
-            async for stream, line in conn.stream(cmd, become=True):
+            async for stream, line in conn.stream(cmd, become=become):
                 self._emit(job, line, host=host.name, stream=stream)
             return True
         except Exception as exc:  # noqa: BLE001
@@ -296,6 +313,68 @@ class JobManager:
                 await scan_host(host)
             self._finish(job, JobState.success if ok else JobState.failed,
                          host=host.name, packages=len(rp.packages))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            self._emit(job, str(exc), stream="stderr")
+            self._finish(job, JobState.failed, error=str(exc))
+
+    async def _run_script(self, job: Job, host_ids: list[int], script: str,
+                          become: bool) -> None:
+        job.state = JobState.running
+        ok = failed = 0
+        try:
+            self._emit(job, f"Running {'as root (sudo) ' if become else ''}"
+                       f"on {len(host_ids)} host(s)", stream="system")
+
+            async def one(hid: int) -> bool:
+                host = db.get_host(hid)
+                if not host:
+                    return False
+                self._emit(job, "── executing script ──", host=host.name, stream="system")
+                return await self._apply_host(job, host, script, become=become, echo=False)
+
+            results = await asyncio.gather(*(one(h) for h in host_ids),
+                                           return_exceptions=True)
+            for r in results:
+                ok += 1 if r is True else 0
+                failed += 0 if r is True else 1
+            self._finish(job, JobState.success if not failed else JobState.failed,
+                         hosts_ok=ok, hosts_failed=failed)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            self._emit(job, str(exc), stream="stderr")
+            self._finish(job, JobState.failed, error=str(exc))
+
+    async def _run_reboot(self, job: Job, host_ids: list[int]) -> None:
+        job.state = JobState.running
+        done = 0
+        try:
+            for hid in host_ids:
+                host = db.get_host(hid)
+                if not host:
+                    continue
+                self._emit(job, "sending reboot signal…", host=host.name, stream="system")
+                conn = None
+                try:
+                    conn = await connect(host)
+                    res = await conn.run("shutdown -r now || reboot",
+                                         become=True, timeout=10)
+                    for line in (res.stdout + res.stderr).splitlines():
+                        if line.strip():
+                            self._emit(job, line, host=host.name)
+                    self._emit(job, "reboot signal sent", host=host.name, stream="system")
+                    done += 1
+                except Exception as exc:  # noqa: BLE001
+                    # A dropped connection is the normal outcome of a reboot.
+                    self._emit(job, f"connection closed (expected during reboot): {exc}",
+                               host=host.name, stream="system")
+                    done += 1
+                finally:
+                    if conn is not None:
+                        await conn.close()
+            self._finish(job, JobState.success, rebooted=done)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001

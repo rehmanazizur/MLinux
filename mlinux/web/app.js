@@ -144,6 +144,39 @@ $("#btn-scan-selected").addEventListener("click", () => {
   if (state.selected.size === 0) return alert("Select hosts first");
   startScan([...state.selected]);
 });
+
+// ---- Run script -----------------------------------------------------------
+$("#btn-run-script").addEventListener("click", () => {
+  if (state.selected.size === 0) return alert("Select hosts first (checkboxes)");
+  const names = state.hosts.filter(h => state.selected.has(h.id)).map(h => h.name);
+  $("#script-host-info").textContent = `Target: ${names.join(", ")}`;
+  $("#script-error").textContent = "";
+  $("#modal-script").classList.remove("hidden");
+});
+$("#script-cancel").addEventListener("click", () => $("#modal-script").classList.add("hidden"));
+$("#script-go").addEventListener("click", async () => {
+  const script = $("#script-body").value;
+  if (!script.trim()) { $("#script-error").textContent = "Script is empty"; return; }
+  try {
+    const { job_id } = await api("/api/run-script", {
+      method: "POST",
+      body: JSON.stringify({ host_ids: [...state.selected], script, become: $("#script-become").checked }),
+    });
+    $("#modal-script").classList.add("hidden");
+    openDrawer(job_id, "Run script", () => loadHosts());
+  } catch (e) { $("#script-error").textContent = e.message; }
+});
+
+// ---- Reboot ---------------------------------------------------------------
+$("#btn-reboot-selected").addEventListener("click", async () => {
+  if (state.selected.size === 0) return alert("Select hosts first (checkboxes)");
+  const names = state.hosts.filter(h => state.selected.has(h.id)).map(h => h.name);
+  if (!confirm(`Reboot ${names.length} host(s)?\n\n${names.join(", ")}`)) return;
+  const { job_id } = await api("/api/reboot", {
+    method: "POST", body: JSON.stringify({ host_ids: [...state.selected] }),
+  });
+  openDrawer(job_id, "Reboot", () => loadHosts());
+});
 $("#btn-seed").addEventListener("click", async () => {
   await api("/api/hosts/seed", { method: "POST", body: JSON.stringify({}) });
   await loadHosts();

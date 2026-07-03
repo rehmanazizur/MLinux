@@ -198,6 +198,8 @@ class JobKind(str, Enum):
     upgrade = "upgrade"
     install = "install"
     rollback = "rollback"
+    command = "command"
+    reboot = "reboot"
 
 
 class JobState(str, Enum):
